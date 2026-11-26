@@ -92,6 +92,15 @@
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
+                <LinearLayout android:id="@+id/audioBoostRow" style="@style/SettingsRow">
+                    <LinearLayout style="@style/SettingsRowText">
+                        <TextView style="@style/SettingsTitle" android:text="@string/audio_boost" />
+                        <TextView style="@style/SettingsSubtitle" android:text="@string/audio_boost_summary" />
+                    </LinearLayout>
+                    <TextView android:id="@+id/audioBoostValue" style="@style/SettingsValue"
+                        tools:text="Medium" />
+                </LinearLayout>
+
                 <LinearLayout android:id="@+id/maxConcurrentRow" style="@style/SettingsRow">
                     <LinearLayout style="@style/SettingsRowText">
                         <TextView style="@style/SettingsTitle" android:text="@string/max_concurrent" />

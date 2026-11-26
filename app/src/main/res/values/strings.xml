@@ -302,6 +302,13 @@
     <string name="social_browser_title">Open Instagram/Snapchat in browser</string>
     <string name="social_browser_desc">Public Instagram and Snapchat links try direct download first. Open the browser if the link cannot be resolved or needs sign-in.</string>
     <string name="max_concurrent">Max simultaneous downloads</string>
+    <string name="audio_boost">Boost download audio</string>
+    <string name="audio_boost_summary">Makes saved sound louder than the original, with a limiter so it doesn\'t distort</string>
+    <string name="audio_boost_off">Off</string>
+    <string name="audio_boost_low">Low</string>
+    <string name="audio_boost_medium">Medium (recommended)</string>
+    <string name="audio_boost_high">High</string>
+    <string name="kind_not_available">This option isn\'t available for this post</string>
     <string name="app_lock">App lock</string>
     <string name="app_lock_desc">Require a PIN to open the app</string>
     <string name="change_pin">Change PIN</string>

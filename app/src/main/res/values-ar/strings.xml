@@ -265,6 +265,13 @@
     <string name="social_browser_title">فتح انستقرام/سناب في المتصفح</string>
     <string name="social_browser_desc">روابط إنستقرام وسنابشات العامة تجرب التنزيل مباشرة أولاً. افتح المتصفح إذا تعذر استخراج الرابط أو احتاج إلى تسجيل الدخول.</string>
     <string name="max_concurrent">أقصى عدد تحميلات متزامنة</string>
+    <string name="audio_boost">تقوية الصوت للتحميلات</string>
+    <string name="audio_boost_summary">يجعل صوت الملف المحفوظ أقوى من الأصل مع محدِّد يمنع التشوّه</string>
+    <string name="audio_boost_off">إيقاف</string>
+    <string name="audio_boost_low">منخفض</string>
+    <string name="audio_boost_medium">متوسط (مستحسن)</string>
+    <string name="audio_boost_high">مرتفع</string>
+    <string name="kind_not_available">هذا الخيار غير متاح لهذا المنشور</string>
     <string name="app_lock">قفل التطبيق</string>
     <string name="app_lock_desc">طلب رمز PIN لفتح التطبيق</string>
     <string name="change_pin">تغيير رمز PIN</string>

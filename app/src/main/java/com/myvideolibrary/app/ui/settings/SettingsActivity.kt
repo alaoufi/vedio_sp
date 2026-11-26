@@ -130,6 +130,8 @@ class SettingsActivity : AppCompatActivity() {
             viewModel.setSocialOpenInBrowser(binding.socialBrowserSwitch.isChecked)
         }
         binding.maxConcurrentRow.setOnClickListener { showMaxConcurrentDialog() }
+        binding.audioBoostRow.setOnClickListener { showAudioBoostDialog() }
+        renderAudioBoost()
 
         binding.appLockSwitch.setOnClickListener {
             if (binding.appLockSwitch.isChecked) showSetPinDialog() else viewModel.disableLock()
@@ -598,6 +600,33 @@ class SettingsActivity : AppCompatActivity() {
             .setSingleChoiceItems(labels, current) { dialog, which ->
                 viewModel.setTheme(values[which])
                 dialog.dismiss()
+            }
+            .show()
+    }
+
+    private val boostLevels = listOf(
+        com.myvideolibrary.app.audio.BoostLevel.OFF to R.string.audio_boost_off,
+        com.myvideolibrary.app.audio.BoostLevel.LOW to R.string.audio_boost_low,
+        com.myvideolibrary.app.audio.BoostLevel.MEDIUM to R.string.audio_boost_medium,
+        com.myvideolibrary.app.audio.BoostLevel.HIGH to R.string.audio_boost_high
+    )
+
+    private fun renderAudioBoost() {
+        val level = com.myvideolibrary.app.audio.AudioBoostSettings.level(this)
+        binding.audioBoostValue.text =
+            getString(boostLevels.first { it.first == level }.second)
+    }
+
+    /** Download audio boost: off / low / medium (default) / high. */
+    private fun showAudioBoostDialog() {
+        val current = com.myvideolibrary.app.audio.AudioBoostSettings.level(this)
+        val labels = boostLevels.map { getString(it.second) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.audio_boost)
+            .setSingleChoiceItems(labels, boostLevels.indexOfFirst { it.first == current }) { d, which ->
+                com.myvideolibrary.app.audio.AudioBoostSettings.setLevel(this, boostLevels[which].first)
+                renderAudioBoost()
+                d.dismiss()
             }
             .show()
     }

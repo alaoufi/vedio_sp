@@ -21,7 +21,9 @@ data class AddDownloadUiState(
     val errorMessage: String? = null,
     val enqueued: Boolean = false,
     /** When set, the Activity should open this URL in the in-app browser instead. */
-    val openInBrowserUrl: String? = null
+    val openInBrowserUrl: String? = null,
+    /** The chosen option can't be produced for this post (e.g. audio of a photo). */
+    val kindUnavailable: Boolean = false
 )
 
 @HiltViewModel
@@ -86,6 +88,8 @@ class AddDownloadViewModel @Inject constructor(
             try {
                 downloadManager.enqueueResolved(resolved, kind)
                 _state.value = _state.value.copy(enqueued = true)
+            } catch (e: com.myvideolibrary.app.download.UnsatisfiableDownloadException) {
+                _state.value = _state.value.copy(kindUnavailable = true)
             } catch (e: Throwable) {
                 _state.value = _state.value.copy(
                     errorType = ProviderErrorType.UNKNOWN,
@@ -97,6 +101,10 @@ class AddDownloadViewModel @Inject constructor(
 
     fun consumeOpenInBrowser() {
         _state.value = _state.value.copy(openInBrowserUrl = null)
+    }
+
+    fun consumeKindUnavailable() {
+        _state.value = _state.value.copy(kindUnavailable = false)
     }
 
     fun reset() {

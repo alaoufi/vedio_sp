@@ -44,12 +44,8 @@ class DownloadManager @Inject constructor(
             com.myvideolibrary.app.data.model.DownloadKind.FULL,
         imageUrls: List<String> = emptyList()
     ): Long {
-        val ext = when (kind) {
-            com.myvideolibrary.app.data.model.DownloadKind.AUDIO_ONLY -> "m4a"
-            com.myvideolibrary.app.data.model.DownloadKind.IMAGE_ONLY -> "jpg"
-            else -> "mp4"
-        }
-        val dest = storageManager.newVideoFile(ext).absolutePath
+        // The worker sniffs the real bytes afterwards and fixes the extension.
+        val dest = storageManager.newVideoFile(DownloadPlanner.initialExtension(kind)).absolutePath
         val id = downloadRepository.create(
             DownloadEntity(
                 title = title,
@@ -70,55 +66,31 @@ class DownloadManager @Inject constructor(
     }
 
     /**
-     * Enqueues a resolved item, handling the special cases centrally: a photo
-     * post is saved as an image, and a multi-image slideshow fans out into one
-     * image download per picture so the whole post is saved.
+     * Enqueues a resolved item exactly as the user chose ([kind]): the mapping
+     * (cover image, all pictures of a photo post, music only, silent video …)
+     * lives in [DownloadPlanner] so it is identical on every platform and
+     * unit-tested. Throws [UnsatisfiableDownloadException] when the choice is
+     * impossible for this post (e.g. "audio only" on a silent picture).
      */
     suspend fun enqueueResolved(
         resolved: com.myvideolibrary.app.provider.model.ResolvedVideo,
         kind: com.myvideolibrary.app.data.model.DownloadKind =
             com.myvideolibrary.app.data.model.DownloadKind.FULL
     ): Long {
-        val imageKind = com.myvideolibrary.app.data.model.DownloadKind.IMAGE_ONLY
-        // A TikTok photo/slideshow post (pictures + background music). These play as
-        // a video on TikTok, so rebuild them into a real video — even a single
-        // picture — with the music. If the on-device encode fails on this device the
-        // worker falls back to saving the picture, so it still downloads.
-        if (resolved.isSlideshow && resolved.imageUrls.isNotEmpty()) {
-            return enqueue(
-                title = resolved.title,
+        var lastId = 0L
+        for (job in DownloadPlanner.plan(resolved, kind)) {
+            lastId = enqueue(
+                title = job.title,
                 source = resolved.source.id,
                 sourceUrl = resolved.sourceUrl,
-                directUrl = resolved.imageUrls.first(),
-                audioUrl = resolved.audioUrl,
-                thumbnailUrl = resolved.thumbnailUrl,
-                kind = com.myvideolibrary.app.data.model.DownloadKind.SLIDESHOW,
-                imageUrls = resolved.imageUrls
+                directUrl = job.directUrl,
+                audioUrl = job.audioUrl,
+                thumbnailUrl = job.thumbnailUrl,
+                kind = job.kind,
+                imageUrls = job.imageUrls
             )
         }
-        if (resolved.isImage && resolved.imageUrls.size > 1) {
-            var lastId = 0L
-            resolved.imageUrls.forEachIndexed { index, img ->
-                lastId = enqueue(
-                    title = "${resolved.title} (${index + 1})",
-                    source = resolved.source.id,
-                    sourceUrl = resolved.sourceUrl,
-                    directUrl = img,
-                    thumbnailUrl = img,
-                    kind = imageKind
-                )
-            }
-            return lastId
-        }
-        return enqueue(
-            title = resolved.title,
-            source = resolved.source.id,
-            sourceUrl = resolved.sourceUrl,
-            directUrl = resolved.directUrl,
-            audioUrl = resolved.audioUrl,
-            thumbnailUrl = resolved.thumbnailUrl,
-            kind = if (resolved.isImage) imageKind else kind
-        )
+        return lastId
     }
 
     /** (Re)starts the worker for an existing download record. */
