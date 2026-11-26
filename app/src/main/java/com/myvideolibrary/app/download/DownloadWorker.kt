@@ -60,8 +60,12 @@ class DownloadWorker @AssistedInject constructor(
         val download = downloadRepository.get(downloadId) ?: return Result.failure()
         val kind = com.myvideolibrary.app.data.model.DownloadKind.fromId(download.kind)
         val url = download.downloadUrl
+        // "Image only" fetches the cover; if the platform gave none, the video URL is
+        // used and a frame is extracted from it — the video itself is never saved.
         val primaryUrl =
-            if (kind == com.myvideolibrary.app.data.model.DownloadKind.IMAGE_ONLY) download.thumbnailUrl else url
+            if (kind == com.myvideolibrary.app.data.model.DownloadKind.IMAGE_ONLY) {
+                download.thumbnailUrl?.takeIf { it.isNotBlank() } ?: url
+            } else url
         if (primaryUrl.isNullOrBlank()) {
             downloadRepository.setStatus(
                 downloadId, DownloadStatus.FAILED, "Missing download URL"
@@ -109,7 +113,11 @@ class DownloadWorker @AssistedInject constructor(
             // Reading metadata + generating a thumbnail is the last on-device step;
             // show it as processing rather than a stalled 100%.
             markProcessing(downloadId)
-            finalize(downloadId, download.title, destFile, kind)
+            // Make the saved file match the chosen option exactly (right type and
+            // extension), then make its sound louder than the original.
+            var finalFile = enforceKind(destFile, kind)
+            finalFile = maybeBoostAudio(finalFile, kind)
+            finalize(downloadId, download.title, finalFile, kind)
             notifier.showComplete(notificationId, download.title, true)
             Result.success(workDataOf(KEY_DOWNLOAD_ID to downloadId))
         } catch (e: Exception) {
@@ -646,6 +654,130 @@ class DownloadWorker @AssistedInject constructor(
         dest.length() > 0
     }.getOrDefault(false)
 
+    /**
+     * Verifies the downloaded bytes really are what the user picked and renames
+     * the file to the matching extension (jpg/png/webp, m4a/mp3, mp4):
+     * - image only: an image is kept as-is; if the server sent a video instead,
+     *   a still frame is extracted from it and saved as JPEG (never the video);
+     * - audio only: must contain audio and no picture track;
+     * - video only: must be a video with its audio track removed.
+     */
+    private suspend fun enforceKind(
+        file: File,
+        kind: com.myvideolibrary.app.data.model.DownloadKind
+    ): File = withContext(Dispatchers.IO) {
+        val detected = MediaSniffer.sniff(file)
+        when (kind) {
+            com.myvideolibrary.app.data.model.DownloadKind.IMAGE_ONLY -> when (detected.category) {
+                MediaSniffer.Category.IMAGE -> renameTo(file, detected.extension)
+                MediaSniffer.Category.VIDEO -> {
+                    val jpg = File(file.parentFile, file.nameWithoutExtension + ".cover.jpg")
+                    if (!extractFrame(file, jpg)) throw IllegalStateException("Couldn't get the cover image")
+                    file.delete()
+                    renameTo(jpg, "jpg")
+                }
+                else -> throw IllegalStateException("The cover isn't an image")
+            }
+            com.myvideolibrary.app.data.model.DownloadKind.AUDIO_ONLY -> when (detected.category) {
+                MediaSniffer.Category.AUDIO -> renameTo(file, detected.extension)
+                MediaSniffer.Category.VIDEO -> {
+                    // A muxed file slipped through: keep only its sound.
+                    val m4a = File(file.parentFile, file.nameWithoutExtension + ".audio.m4a")
+                    if (!VideoMuxer.extractAudio(file, m4a)) throw IllegalStateException("Failed to extract audio")
+                    file.delete()
+                    renameTo(m4a, "m4a")
+                }
+                else -> throw IllegalStateException("The download has no audio")
+            }
+            com.myvideolibrary.app.data.model.DownloadKind.VIDEO_ONLY -> {
+                if (detected.category != MediaSniffer.Category.VIDEO) {
+                    throw IllegalStateException("The download isn't a video")
+                }
+                if (hasTrack(file, "audio/")) {
+                    val silent = File(file.parentFile, file.nameWithoutExtension + ".silent.mp4")
+                    if (!VideoMuxer.stripAudio(file, silent)) throw IllegalStateException("Failed to remove audio")
+                    file.delete()
+                    renameTo(silent, "mp4")
+                } else renameTo(file, "mp4")
+            }
+            else -> if (detected.category == MediaSniffer.Category.VIDEO) renameTo(file, detected.extension) else file
+        }
+    }
+
+    /**
+     * Audio boost (Settings → "Boost download audio", on by default): for a full
+     * video, an audio-only file or a slideshow with music, re-renders the sound
+     * louder than the original with a peak limiter (see [AudioBooster]). The
+     * video track is copied untouched. On any failure the original is kept.
+     */
+    private suspend fun maybeBoostAudio(
+        file: File,
+        kind: com.myvideolibrary.app.data.model.DownloadKind
+    ): File {
+        val boostable = kind == com.myvideolibrary.app.data.model.DownloadKind.FULL ||
+            kind == com.myvideolibrary.app.data.model.DownloadKind.AUDIO_ONLY ||
+            kind == com.myvideolibrary.app.data.model.DownloadKind.SLIDESHOW
+        if (!boostable) return file
+        val level = com.myvideolibrary.app.audio.AudioBoostSettings.level(applicationContext)
+        if (level == com.myvideolibrary.app.audio.BoostLevel.OFF) return file
+        if (!withContext(Dispatchers.IO) { hasTrack(file, "audio/") }) return file
+        // Transformer always writes MP4: audio-only becomes .m4a (AAC), video stays .mp4.
+        val outExt = if (kind == com.myvideolibrary.app.data.model.DownloadKind.AUDIO_ONLY) "m4a" else "mp4"
+        val tmp = File(file.parentFile, file.nameWithoutExtension + ".boost.$outExt")
+        val result = runCatching {
+            com.myvideolibrary.app.audio.AudioBooster.boost(applicationContext, file, tmp, level)
+        }.getOrElse { com.myvideolibrary.app.audio.AudioBooster.Result.Failed(it.message ?: "error") }
+        return when (result) {
+            is com.myvideolibrary.app.audio.AudioBooster.Result.Boosted -> withContext(Dispatchers.IO) {
+                android.util.Log.i(
+                    TAG, "Audio boosted +%.1f dB (source peak %.1f dBFS, rms %.1f dBFS)".format(
+                        result.gainDb, result.before.peakDb, result.before.gatedRmsDb
+                    )
+                )
+                val target = File(file.parentFile, file.nameWithoutExtension + ".$outExt")
+                file.delete()
+                if (target.exists()) target.delete()
+                if (tmp.renameTo(target)) target else tmp
+            }
+            else -> {
+                android.util.Log.w(TAG, "Audio boost not applied: $result")
+                tmp.delete()
+                file
+            }
+        }
+    }
+
+    private fun renameTo(file: File, ext: String): File {
+        if (ext.isBlank() || file.extension.equals(ext, ignoreCase = true)) return file
+        val base = file.name.substringBefore('.')
+        val target = File(file.parentFile, "$base.$ext")
+        if (target.exists()) target.delete()
+        return if (file.renameTo(target)) target else file
+    }
+
+    private fun hasTrack(file: File, prefix: String): Boolean = runCatching {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(file.absolutePath)
+            (0 until ex.trackCount).any {
+                ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith(prefix) == true
+            }
+        } finally { ex.release() }
+    }.getOrDefault(false)
+
+    /** Saves a representative frame of [video] as a JPEG (the cover). */
+    private fun extractFrame(video: File, out: File): Boolean = runCatching {
+        val mmr = android.media.MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(video.absolutePath)
+            val bmp = mmr.getFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: mmr.frameAtTime ?: return false
+            out.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it) }
+            bmp.recycle()
+            out.length() > 0
+        } finally { runCatching { mmr.release() } }
+    }.getOrDefault(false)
+
     private suspend fun finalize(
         downloadId: Long,
         title: String,
@@ -715,11 +847,8 @@ class DownloadWorker @AssistedInject constructor(
             ) ?: return
             if (!tree.canWrite()) return
             val ext = source.extension.ifEmpty { "mp4" }
-            val mime = when (ext) {
-                "m4a" -> "audio/mp4"
-                "jpg", "jpeg" -> "image/jpeg"
-                else -> "video/mp4"
-            }
+            val mime = MediaSniffer.sniff(source).mime.takeIf { it != "application/octet-stream" }
+                ?: "video/mp4"
             val safeName = title.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_")
                 .take(80).trim().ifEmpty { "video" } + ".$ext"
             // Skip if a copy with this name already exists.
@@ -814,6 +943,7 @@ class DownloadWorker @AssistedInject constructor(
 
     companion object {
         const val KEY_DOWNLOAD_ID = "download_id"
+        private const val TAG = "DownloadWorker"
         private const val BUFFER_SIZE = 64 * 1024
 
         /** Per-request Range size for the sequential fallback path. */

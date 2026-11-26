@@ -123,6 +123,15 @@ class AddDownloadActivity : AppCompatActivity() {
         binding.openBrowserButton.isVisible =
             state.resolved == null && (socialLink || state.errorMessage != null)
 
+        if (state.kindUnavailable) {
+            Toast.makeText(this, R.string.kind_not_available, Toast.LENGTH_LONG).show()
+            viewModel.consumeKindUnavailable()
+        }
+        // A failure after the preview loaded (enqueue error) would otherwise be hidden.
+        if (state.resolved != null && state.errorMessage != null && !state.enqueued) {
+            Toast.makeText(this, state.errorMessage, Toast.LENGTH_LONG).show()
+        }
+
         if (state.enqueued) {
             Toast.makeText(this, R.string.download_started, Toast.LENGTH_LONG).show()
             finish()

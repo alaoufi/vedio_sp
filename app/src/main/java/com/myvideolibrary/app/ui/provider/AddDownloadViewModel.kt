@@ -19,7 +19,9 @@ data class AddDownloadUiState(
     val resolved: ResolvedVideo? = null,
     val errorType: ProviderErrorType? = null,
     val errorMessage: String? = null,
-    val enqueued: Boolean = false
+    val enqueued: Boolean = false,
+    /** The chosen option can't be produced for this post (e.g. audio of a photo). */
+    val kindUnavailable: Boolean = false
 )
 
 @HiltViewModel
@@ -74,6 +76,8 @@ class AddDownloadViewModel @Inject constructor(
             try {
                 downloadManager.enqueueResolved(resolved, kind)
                 _state.value = _state.value.copy(enqueued = true)
+            } catch (e: com.myvideolibrary.app.download.UnsatisfiableDownloadException) {
+                _state.value = _state.value.copy(kindUnavailable = true)
             } catch (e: Throwable) {
                 _state.value = _state.value.copy(
                     errorType = ProviderErrorType.UNKNOWN,
@@ -81,6 +85,10 @@ class AddDownloadViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    fun consumeKindUnavailable() {
+        _state.value = _state.value.copy(kindUnavailable = false)
     }
 
     fun reset() {

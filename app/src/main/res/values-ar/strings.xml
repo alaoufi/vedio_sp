@@ -233,6 +233,13 @@
     <string name="wifi_only">التحميل عبر Wi-Fi فقط</string>
     <string name="wifi_only_desc">التحميل فقط على شبكة غير محدودة</string>
     <string name="max_concurrent">أقصى عدد تحميلات متزامنة</string>
+    <string name="audio_boost">تقوية الصوت للتحميلات</string>
+    <string name="audio_boost_summary">يجعل صوت الملف المحفوظ أقوى من الأصل مع محدِّد يمنع التشوّه</string>
+    <string name="audio_boost_off">إيقاف</string>
+    <string name="audio_boost_low">منخفض</string>
+    <string name="audio_boost_medium">متوسط (مستحسن)</string>
+    <string name="audio_boost_high">مرتفع</string>
+    <string name="kind_not_available">هذا الخيار غير متاح لهذا المنشور</string>
     <string name="app_lock">قفل التطبيق</string>
     <string name="app_lock_desc">طلب رمز PIN لفتح التطبيق</string>
     <string name="change_pin">تغيير رمز PIN</string>
