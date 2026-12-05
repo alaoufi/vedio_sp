@@ -701,7 +701,18 @@ class DownloadWorker @AssistedInject constructor(
                     renameTo(silent, "mp4")
                 } else renameTo(file, "mp4")
             }
-            else -> if (detected.category == MediaSniffer.Category.VIDEO) renameTo(file, detected.extension) else file
+            com.myvideolibrary.app.data.model.DownloadKind.FULL -> when (detected.category) {
+                MediaSniffer.Category.IMAGE, MediaSniffer.Category.AUDIO ->
+                    throw IllegalStateException("This link returned a non-video file")
+                MediaSniffer.Category.VIDEO -> renameTo(file, detected.extension)
+                else -> file
+            }
+            com.myvideolibrary.app.data.model.DownloadKind.SLIDESHOW -> {
+                if (detected.category != MediaSniffer.Category.VIDEO) {
+                    throw IllegalStateException("Slideshow output is not a video")
+                }
+                renameTo(file, detected.extension)
+            }
         }
     }
 

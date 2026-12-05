@@ -5,7 +5,7 @@ import android.content.Context
 /**
  * "Audio boost" preference for downloads. Stored in its own SharedPreferences
  * file (not the Room database), so adding it needs no schema change/migration.
- * Defaults to [BoostLevel.DEFAULT] (medium) — enabled out of the box.
+ * Defaults to [BoostLevel.DEFAULT] (high) — enabled out of the box.
  */
 object AudioBoostSettings {
     private const val PREFS = "audio_boost"

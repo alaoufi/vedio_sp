@@ -29,7 +29,7 @@ enum class BoostLevel(
     HIGH("high", -11.0, 6.0, 16.0);
 
     companion object {
-        val DEFAULT = MEDIUM
+        val DEFAULT = HIGH
         fun fromId(id: String?): BoostLevel = entries.firstOrNull { it.id == id } ?: DEFAULT
     }
 }

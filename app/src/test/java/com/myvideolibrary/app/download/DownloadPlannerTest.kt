@@ -86,6 +86,14 @@ class DownloadPlannerTest {
         assertEquals(3, p.imageUrls.size)
     }
 
+    @Test fun onePicturePost_fullStillBuildsAVideoInsteadOfSavingOnlyAnImage() {
+        val onePicture = slideshow.copy(imageUrls = listOf("https://cdn/only.jpg"))
+        val p = DownloadPlanner.plan(onePicture, DownloadKind.FULL).single()
+        assertEquals(DownloadKind.SLIDESHOW, p.kind)
+        assertEquals(listOf("https://cdn/only.jpg"), p.imageUrls)
+        assertEquals("https://cdn/music.mp3", p.audioUrl)
+    }
+
     @Test(expected = UnsatisfiableDownloadException::class)
     fun slideshowWithoutMusic_audioOnly_isRejectedClearly() {
         DownloadPlanner.plan(slideshow.copy(audioUrl = null), DownloadKind.AUDIO_ONLY)
