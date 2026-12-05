@@ -106,8 +106,8 @@ class AudioBoostTest {
         assertEquals(input.size, out.size)
     }
 
-    @Test fun levels_defaultIsMedium_andIdsRoundTrip() {
-        assertEquals(BoostLevel.MEDIUM, BoostLevel.DEFAULT)
+    @Test fun levels_defaultIsHigh_andIdsRoundTrip() {
+        assertEquals(BoostLevel.HIGH, BoostLevel.DEFAULT)
         for (l in BoostLevel.entries) assertEquals(l, BoostLevel.fromId(l.id))
         assertEquals(BoostLevel.DEFAULT, BoostLevel.fromId("garbage"))
     }

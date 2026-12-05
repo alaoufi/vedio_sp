@@ -50,26 +50,17 @@ object DownloadPlanner {
                         kind = DownloadKind.AUDIO_ONLY
                     )
                 )
-                DownloadKind.VIDEO_ONLY, DownloadKind.FULL, DownloadKind.SLIDESHOW -> {
-                    // A single-picture post on "full" is saved as the picture (as before:
-                    // the one-frame on-device encode is fragile on many OEMs). An explicit
-                    // "video without sound" still builds a silent video from the pictures.
-                    if (pictures.size == 1 && kind == DownloadKind.FULL) {
-                        images(title, pictures)
-                    } else {
-                        listOf(
-                            PlannedDownload(
-                                title = title,
-                                directUrl = pictures.first(),
-                                // "Video without sound" → build the slideshow silently.
-                                audioUrl = if (kind == DownloadKind.VIDEO_ONLY) null else audio,
-                                thumbnailUrl = resolved.thumbnailUrl,
-                                kind = DownloadKind.SLIDESHOW,
-                                imageUrls = pictures
-                            )
-                        )
-                    }
-                }
+                DownloadKind.VIDEO_ONLY, DownloadKind.FULL, DownloadKind.SLIDESHOW -> listOf(
+                    PlannedDownload(
+                        title = title,
+                        directUrl = pictures.first(),
+                        // "Video without sound" → build the slideshow silently.
+                        audioUrl = if (kind == DownloadKind.VIDEO_ONLY) null else audio,
+                        thumbnailUrl = resolved.thumbnailUrl,
+                        kind = DownloadKind.SLIDESHOW,
+                        imageUrls = pictures
+                    )
+                )
             }
         }
 
