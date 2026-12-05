@@ -55,15 +55,18 @@ class SchemaUpgradeTest {
             MIGRATION_17_18
         ).build()
 
-    private fun library(db: SupportSQLiteDatabase) {
+    /** [withSortIndex]: the main line's v16+/v17 has a NOT NULL sort_index column. */
+    private fun library(db: SupportSQLiteDatabase, withSortIndex: Boolean = false) {
         db.execSQL("INSERT INTO folders (id, name, color, created_date) VALUES (5, 'Fam', NULL, 1)")
         for (i in 1..4) {
             db.execSQL(
                 "INSERT INTO videos (id, title, description, local_path, source, media_type, category, tags, " +
                     "folder_id, duration, file_size, width, height, created_date, last_played_position, " +
-                    "is_favorite, is_locked, is_private, is_link_only, play_count) VALUES " +
+                    "is_favorite, is_locked, is_private, is_link_only, play_count" +
+                    (if (withSortIndex) ", sort_index" else "") + ") VALUES " +
                     "($i, 'Clip $i', 'info $i', '/v/$i.mp4', 'tiktok', 'video', 'Cat$i', 't$i', " +
-                    "${if (i == 1) "5" else "NULL"}, 1000, 2000, 720, 1280, ${100 + i}, 50, 1, 0, 0, 0, $i)"
+                    "${if (i == 1) "5" else "NULL"}, 1000, 2000, 720, 1280, ${100 + i}, 50, 1, 0, 0, 0, $i" +
+                    (if (withSortIndex) ", ${100 + i}" else "") + ")"
             )
         }
         db.execSQL("INSERT INTO playlists (id, name, created_date) VALUES (9, 'Mix', 1)")
@@ -112,8 +115,7 @@ class SchemaUpgradeTest {
 
     @Test fun mainLineV17_upgradesWithoutLoss() = runBlocking {
         createOld(17, MAIN_17) { db ->
-            library(db)
-            db.execSQL("UPDATE videos SET sort_index = created_date")
+            library(db, withSortIndex = true)
             db.execSQL("INSERT INTO settings (id, theme, language, wifi_only_downloads, max_concurrent_downloads, " +
                 "social_open_in_browser, view_mode, sort_order, app_lock_enabled, biometric_enabled, " +
                 "hide_preview_in_recents, prevent_screenshots, auto_cleanup_enabled, end_of_clip_action) " +
