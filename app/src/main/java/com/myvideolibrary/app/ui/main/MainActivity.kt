@@ -66,6 +66,8 @@ class MainActivity : AppCompatActivity() {
     private var updateInProgress = false
     private var updateDialog: AlertDialog? = null
     private var downloadedApk: java.io.File? = null
+    /** True once the APK was handed to the system installer in this session. */
+    private var installAttempted = false
 
     /** The YouTube results currently on screen, used to build a swipe-able queue. */
     private var youtubeItems: List<com.myvideolibrary.app.provider.model.ProviderSearchItem> = emptyList()
@@ -953,10 +955,41 @@ class MainActivity : AppCompatActivity() {
                 ) { runAutoUpdate() }
                 return@launch
             }
+            // Verify before installing: complete, this app, and really newer.
+            val verdict = com.myvideolibrary.app.util.ApkUpdateInstaller.verify(
+                this@MainActivity, file, com.myvideolibrary.app.BuildConfig.VERSION_CODE.toLong()
+            )
+            if (verdict != com.myvideolibrary.app.util.ApkUpdateInstaller.Verdict.Ok) {
+                file.delete()
+                downloadedApk = null
+                val why = when (verdict) {
+                    is com.myvideolibrary.app.util.ApkUpdateInstaller.Verdict.NotNewer ->
+                        getString(R.string.update_not_newer, verdict.apkVersion.toString())
+                    else -> getString(R.string.update_bad_file)
+                }
+                showUpdateGate(why, R.string.update_retry) { runAutoUpdate() }
+                return@launch
+            }
             downloadedApk = file
-            com.myvideolibrary.app.util.ApkUpdateInstaller.install(this@MainActivity, file)
-            // The progress dialog stays up behind the system installer; if the user
-            // cancels it and returns, onResume re-launches the install from cache.
+            installAttempted = true
+            runCatching {
+                com.myvideolibrary.app.util.ApkUpdateInstaller.install(this@MainActivity, file)
+            }.onFailure {
+                showInstallProblem(it.message)
+            }
+            // The system shows its own "update this app?" screen. If the user comes
+            // back without the update installed, onResume explains why and offers
+            // retry / browser — it no longer silently re-launches in a loop.
+        }
+    }
+
+    /** Explains a failed/cancelled install and offers retry or the browser. */
+    private fun showInstallProblem(reason: String?) {
+        val msg = getString(R.string.update_install_failed) +
+            (reason?.takeIf { it.isNotBlank() }?.let { "\n\n($it)" } ?: "")
+        showUpdateGate(msg, R.string.update_retry) {
+            installAttempted = false
+            runAutoUpdate()
         }
     }
 
@@ -1678,7 +1711,15 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // Resume a pending mandatory update — e.g. after the user returns from granting
         // the install-packages permission, or cancelled the installer and came back.
-        if (pendingUpdate != null && !updateInProgress) runAutoUpdate()
+        if (pendingUpdate != null && !updateInProgress) {
+            if (installAttempted) {
+                // Back from the system installer and still on the old version: the
+                // install was cancelled or failed — say so, with the exact reason.
+                showInstallProblem(com.myvideolibrary.app.util.ApkUpdateInstaller.takeError(this))
+            } else {
+                runAutoUpdate()
+            }
+        }
     }
 
     override fun onRestart() {

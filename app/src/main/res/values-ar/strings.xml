@@ -631,4 +631,7 @@
     <string name="yes">نعم</string>
     <string name="no">لا</string>
     <string name="restore_tag_update">قبل تحديث</string>
+    <string name="update_install_failed">لم يُثبَّت التحديث (أُلغي أو رفضه النظام). اضغط «إعادة المحاولة»، أو نزّله عبر المتصفح.</string>
+    <string name="update_bad_file">ملف التحديث المنزَّل ناقص أو غير صالح. اضغط «إعادة المحاولة» لتنزيله من جديد.</string>
+    <string name="update_not_newer">الملف المنزَّل (إصدار %1$s) ليس أحدث من التطبيق الحالي. انتظر دقيقة ثم أعد المحاولة.</string>
 </resources>

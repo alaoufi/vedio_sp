@@ -45,4 +45,4 @@ if [ "$booted" != true ]; then cat emulator.log; exit 1; fi
 adb shell input keyevent 82
 ./gradlew connectedDebugAndroidTest --stacktrace \
   -PversionCode="$1" -PversionName="1.0.$1" \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.myvideolibrary.app.util.SlideshowMediaTest,com.myvideolibrary.app.data.backup.BackupRestoreTest
+  -Pandroid.testInstrumentationRunnerArguments.class=com.myvideolibrary.app.util.SlideshowMediaTest,com.myvideolibrary.app.data.backup.BackupRestoreTest,com.myvideolibrary.app.util.ApkUpdateVerifyTest

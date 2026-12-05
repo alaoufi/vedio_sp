@@ -664,4 +664,7 @@
     <string name="yes">Yes</string>
     <string name="no">No</string>
     <string name="restore_tag_update">before an update</string>
+    <string name="update_install_failed">The update was not installed (cancelled or refused by the system). Tap Retry, or download it via the browser.</string>
+    <string name="update_bad_file">The downloaded update file is incomplete or invalid. Tap Retry to download it again.</string>
+    <string name="update_not_newer">The downloaded file (build %1$s) is not newer than this app. Wait a minute and retry.</string>
 </resources>

@@ -251,6 +251,10 @@
                 android:value="true" />
         </service>
 
+        <!-- Result of an in-app update install (PackageInstaller session). -->
+        <receiver
+            android:name=".util.InstallResultReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>
