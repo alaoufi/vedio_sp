@@ -22,4 +22,15 @@ interface SavedSearchDao {
     /** Replaces any existing saved search with the same name (case-insensitive). */
     @Query("DELETE FROM saved_searches WHERE name = :name COLLATE NOCASE")
     suspend fun deleteByName(name: String)
+
+    // ---- Backup / restore ----
+
+    @Query("SELECT * FROM saved_searches")
+    suspend fun getAllOnce(): List<SavedSearchEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<SavedSearchEntity>)
+
+    @Query("DELETE FROM saved_searches")
+    suspend fun deleteAll()
 }

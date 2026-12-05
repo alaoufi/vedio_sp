@@ -31,10 +31,15 @@ class SettingsActivity : AppCompatActivity() {
     @javax.inject.Inject lateinit var okHttpClient: okhttp3.OkHttpClient
     @javax.inject.Inject lateinit var autoBackupManager: com.myvideolibrary.app.data.backup.AutoBackupManager
     @javax.inject.Inject lateinit var recoveryManager: com.myvideolibrary.app.data.repository.RecoveryManager
+    @javax.inject.Inject lateinit var backupManager: com.myvideolibrary.app.data.backup.BackupManager
+
+    private val restoreFlow: RestoreFlow by lazy {
+        RestoreFlow(this, backupManager, autoBackupManager) { restorePicker.launch(arrayOf("*/*")) }
+    }
 
     private val restorePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { confirmRestore(it) } }
+    ) { uri -> uri?.let { restoreFlow.confirm(it) } }
 
     /** Picks the folder to scan when recovering clips (e.g. the user's vedio_sp folder). */
     private val recoveryFolderPicker = registerForActivityResult(
@@ -150,9 +155,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.saveLocationRow.setOnClickListener { showSaveLocationDialog() }
         binding.clearCacheRow.setOnClickListener { viewModel.clearCache() }
         binding.backupRow.setOnClickListener { viewModel.export() }
-        binding.restoreRow.setOnClickListener {
-            restorePicker.launch(arrayOf("*/*"))
-        }
+        binding.restoreRow.setOnClickListener { restoreFlow.start() }
         binding.autoBackupRow.setOnClickListener { showAutoBackupDialog() }
         binding.recoverRow.setOnClickListener { confirmRecoverFromStorage() }
         renderAutoBackup()
@@ -658,16 +661,6 @@ class SettingsActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.cancel) { _, _ -> viewModel.refresh() }
             .setOnCancelListener { viewModel.refresh() }
-            .show()
-    }
-
-    /** Confirms then restores a chosen backup file (no password required). */
-    private fun confirmRestore(uri: Uri) {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.restore_title)
-            .setMessage(R.string.restore_message)
-            .setPositiveButton(R.string.restore) { _, _ -> viewModel.restore(uri) }
-            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 

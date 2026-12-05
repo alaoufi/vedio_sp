@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     @javax.inject.Inject lateinit var okHttpClient: okhttp3.OkHttpClient
     @javax.inject.Inject lateinit var thumbnailGenerator: com.myvideolibrary.app.util.ThumbnailGenerator
     @javax.inject.Inject lateinit var autoBackupManager: com.myvideolibrary.app.data.backup.AutoBackupManager
+    @javax.inject.Inject lateinit var backupManager: com.myvideolibrary.app.data.backup.BackupManager
 
     private lateinit var adapter: VideoPagingAdapter
     /** Runs the animated preview on the centred grid card; one at a time. */
@@ -923,12 +924,12 @@ class MainActivity : AppCompatActivity() {
             val file = if (cached != null) {
                 cached
             } else {
-                // Safety net: back up before updating (when auto-backup is set up).
-                if (autoBackupManager.isEnabled) {
-                    bar.isIndeterminate = true
-                    label.setText(R.string.update_backing_up)
-                    autoBackupManager.backupNow()
-                }
+                // Safety net: ALWAYS back up before updating — a copy inside the app,
+                // plus one in the external folder when automatic backup is set up.
+                bar.isIndeterminate = true
+                label.setText(R.string.update_backing_up)
+                backupManager.safetyBackup(com.myvideolibrary.app.data.backup.BackupNaming.Kind.UPDATE)
+                if (autoBackupManager.isEnabled) autoBackupManager.backupNow()
                 label.setText(R.string.update_downloading)
                 com.myvideolibrary.app.util.ApkUpdateInstaller.download(
                     this@MainActivity, okHttpClient, com.myvideolibrary.app.util.UpdateChecker.APK_URL

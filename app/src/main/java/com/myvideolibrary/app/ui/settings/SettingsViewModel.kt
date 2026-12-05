@@ -45,7 +45,8 @@ class SettingsViewModel @Inject constructor(
     private val securityManager: SecurityManager,
     private val themeManager: ThemeManager,
     private val storageManager: StorageManager,
-    private val backupManager: BackupManager
+    private val backupManager: BackupManager,
+    private val autoBackupManager: com.myvideolibrary.app.data.backup.AutoBackupManager
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -151,32 +152,26 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Manual backup, no password. Saved inside the app AND copied to the external
+     * backup folder when one is set (so it survives uninstalling); without a
+     * folder the share sheet opens so the user can keep it somewhere safe.
+     */
     fun export() {
         viewModelScope.launch {
             try {
                 val file = backupManager.export()
+                val copied = withContext(Dispatchers.IO) { autoBackupManager.copyToFolder(file) }
                 _state.value = _state.value.copy(
                     message = context.getString(
-                        com.myvideolibrary.app.R.string.backup_exported, file.name
+                        if (copied) com.myvideolibrary.app.R.string.backup_saved_to_folder
+                        else com.myvideolibrary.app.R.string.backup_exported,
+                        file.name
                     ),
-                    exportedFile = file
+                    exportedFile = if (copied) null else file
                 )
             } catch (e: Exception) {
                 postMessage(e.message ?: "Backup failed")
-            }
-        }
-    }
-
-    fun restore(uri: Uri) {
-        viewModelScope.launch {
-            try {
-                val count = backupManager.restore(uri)
-                postMessage(context.getString(
-                    com.myvideolibrary.app.R.string.backup_restored, count
-                ))
-                refresh()
-            } catch (e: Exception) {
-                postMessage(context.getString(com.myvideolibrary.app.R.string.backup_restore_failed))
             }
         }
     }

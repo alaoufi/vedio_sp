@@ -610,4 +610,25 @@
     <string name="shelf_recently_added">أُضيف حديثاً</string>
     <string name="shelf_most_played">الأكثر مشاهدة</string>
     <string name="shelf_not_watched">لم يُشاهد بعد</string>
+    <string name="restore_source_manual">النسخ اليدوية (%1$d)</string>
+    <string name="restore_source_auto">النسخ الآلية (%1$d)</string>
+    <string name="restore_source_file">اختيار ملف من الجهاز…</string>
+    <string name="restore_empty_manual">لا توجد نسخ يدوية بعد. استخدم «نسخ احتياطي» لإنشاء نسخة، أو اختر ملف نسخة.</string>
+    <string name="restore_empty_auto">لا توجد نسخ آلية. فعّل النسخ الاحتياطي التلقائي، أو اختر ملف نسخة.</string>
+    <string name="restore_tag_safety">قبل استعادة</string>
+    <string name="restore_pick_title">اختر النسخة</string>
+    <string name="restore_confirm_title">استعادة نسخة %1$s؟</string>
+    <string name="restore_confirm_note">ستُستبدل المكتبة بهذه النسخة كما هي تمامًا. المقاطع المضافة بعدها تبقى، وتُحفظ نسخة أمان من مكتبتك الحالية أولًا، فلا يضيع شيء.</string>
+    <string name="restore_running">جارٍ الاستعادة…</string>
+    <string name="restore_done_title">تمت الاستعادة</string>
+    <string name="restore_contents">تاريخ النسخة: %1$s\nالمقاطع: %2$d\nالتصنيفات: %3$d\nالمجلدات: %4$d\nقوائم التشغيل: %5$d\nعمليات البحث المحفوظة: %6$d\nإعدادات المكتبة: %7$s\nإعدادات التطبيق (المظهر، الصوت…): %8$s</string>
+    <string name="restore_kept_newer">أُبقي على %1$d مقطعًا أُضيف بعد هذه النسخة.</string>
+    <string name="restore_missing_files">%1$d مقطعًا بلا ملف على هذا الجهاز (مثلًا بعد إعادة التثبيت). استخدم «إعادة بناء المكتبة من الملفات» أو أعد تحميلها.</string>
+    <string name="restore_safety_saved">حُفظت نسخة أمان من المكتبة قبل هذه الاستعادة ضمن النسخ اليدوية.</string>
+    <string name="restore_restart_note">سيُعاد تشغيل التطبيق لتطبيق كل شيء.</string>
+    <string name="restore_restart">إعادة التشغيل الآن</string>
+    <string name="backup_saved_to_folder">حُفظت النسخة (وأيضًا في مجلد النسخ): %1$s</string>
+    <string name="yes">نعم</string>
+    <string name="no">لا</string>
+    <string name="restore_tag_update">قبل تحديث</string>
 </resources>

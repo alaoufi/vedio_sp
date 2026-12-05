@@ -33,4 +33,12 @@ interface FolderDao {
 
     @Query("SELECT COUNT(*) FROM folders WHERE name = :name COLLATE NOCASE")
     suspend fun countByName(name: String): Int
+
+    // ---- Backup / restore ----
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(folders: List<FolderEntity>)
+
+    @Query("DELETE FROM folders")
+    suspend fun deleteAll()
 }

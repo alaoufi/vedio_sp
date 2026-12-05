@@ -211,4 +211,9 @@ interface VideoDao {
             "ORDER BY created_date ASC"
     )
     suspend fun getByContentHash(hash: String): List<VideoEntity>
+
+    // ---- Backup / restore ----
+
+    @Query("DELETE FROM videos")
+    suspend fun deleteAll()
 }

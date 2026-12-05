@@ -55,4 +55,12 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE status = :status")
     suspend fun clearByStatus(status: String)
+
+    // ---- Backup / restore ----
+
+    @Query("SELECT * FROM downloads")
+    suspend fun getAllOnce(): List<DownloadEntity>
+
+    @Query("UPDATE downloads SET video_id = :videoId WHERE id = :id")
+    suspend fun setVideoId(id: Long, videoId: Long?)
 }

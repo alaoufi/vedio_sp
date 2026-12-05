@@ -643,4 +643,25 @@
     <string name="shelf_recently_added">Recently added</string>
     <string name="shelf_most_played">Most played</string>
     <string name="shelf_not_watched">Not watched</string>
+    <string name="restore_source_manual">Manual backups (%1$d)</string>
+    <string name="restore_source_auto">Automatic backups (%1$d)</string>
+    <string name="restore_source_file">Choose a file on the device…</string>
+    <string name="restore_empty_manual">No manual backups yet. Use “Backup” to make one, or choose a backup file.</string>
+    <string name="restore_empty_auto">No automatic backups found. Turn on automatic backup, or choose a backup file.</string>
+    <string name="restore_tag_safety">before a restore</string>
+    <string name="restore_pick_title">Choose a backup</string>
+    <string name="restore_confirm_title">Restore the backup of %1$s?</string>
+    <string name="restore_confirm_note">The library will be replaced by this backup exactly. Clips added after it are kept, and a safety copy of your current library is saved first, so nothing is lost.</string>
+    <string name="restore_running">Restoring…</string>
+    <string name="restore_done_title">Restore complete</string>
+    <string name="restore_contents">Backup date: %1$s\nClips: %2$d\nCategories: %3$d\nFolders: %4$d\nPlaylists: %5$d\nSaved searches: %6$d\nLibrary settings: %7$s\nApp settings (theme, audio…): %8$s</string>
+    <string name="restore_kept_newer">%1$d clips added after this backup were kept.</string>
+    <string name="restore_missing_files">%1$d clips have no media file on this device (e.g. after reinstalling). Use “Recover from storage” or re-download them.</string>
+    <string name="restore_safety_saved">A safety copy of the library before this restore was saved under Manual backups.</string>
+    <string name="restore_restart_note">The app will restart to apply everything.</string>
+    <string name="restore_restart">Restart now</string>
+    <string name="backup_saved_to_folder">Backup saved (also in your backup folder): %1$s</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="restore_tag_update">before an update</string>
 </resources>

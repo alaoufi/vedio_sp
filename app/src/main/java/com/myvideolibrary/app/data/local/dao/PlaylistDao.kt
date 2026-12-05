@@ -54,4 +54,24 @@ interface PlaylistDao {
             "WHERE pv.playlist_id = :playlistId ORDER BY pv.position ASC"
     )
     suspend fun videoIds(playlistId: Long): List<Long>
+
+    // ---- Backup / restore (whole-table access) ----
+
+    @Query("SELECT * FROM playlists")
+    suspend fun getAllPlaylistsOnce(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlist_videos")
+    suspend fun getAllRefsOnce(): List<PlaylistVideoEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylists(items: List<PlaylistEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRefs(items: List<PlaylistVideoEntity>)
+
+    @Query("DELETE FROM playlist_videos")
+    suspend fun deleteAllRefs()
+
+    @Query("DELETE FROM playlists")
+    suspend fun deleteAllPlaylists()
 }

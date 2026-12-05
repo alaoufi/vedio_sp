@@ -85,12 +85,16 @@ class AutoBackupManager @Inject constructor(
         if (!isEnabled) return false
         val tree = folderUri ?: return false
         return runCatching {
-            if (videoDao.getAllOnce().isNotEmpty()) return@runCatching false
+            // Only a truly empty library (no clips, folders, playlists or saved
+            // searches) is "wiped" — never replace a library the user is rebuilding.
+            if (!backupManager.isLibraryEmpty()) return@runCatching false
             val dir = DocumentFile.fromTreeUri(context, tree) ?: return@runCatching false
             val newest = dir.listFiles()
-                .filter { it.isFile && it.name?.endsWith(".mvlbak") == true }
-                .maxByOrNull { it.lastModified() } ?: return@runCatching false
-            backupManager.restore(newest.uri) > 0
+                .filter { it.isFile && it.name?.endsWith(BackupNaming.EXT) == true }
+                .maxByOrNull { f -> BackupNaming.timestampOf(f.name ?: "") ?: f.lastModified() }
+                ?: return@runCatching false
+            backupManager.restore(newest.uri, makeSafetyBackup = false, applyLocaleNow = true)
+                .summary.videos > 0
         }.getOrDefault(false)
     }
 
@@ -100,8 +104,8 @@ class AutoBackupManager @Inject constructor(
         val dir = DocumentFile.fromTreeUri(context, tree) ?: error("Backup folder unavailable")
         if (!dir.canWrite()) error("Backup folder is not writable")
 
-        val bytes = backupManager.exportBytes()
-        val name = "mvl_backup_${System.currentTimeMillis()}.mvlbak"
+        val bytes = backupManager.exportBytes(BackupNaming.Kind.AUTO)
+        val name = BackupNaming.name(BackupNaming.Kind.AUTO, System.currentTimeMillis())
         val file = dir.createFile(MIME, name) ?: error("Could not create the backup file")
         context.contentResolver.openOutputStream(file.uri)?.use { it.write(bytes) }
             ?: error("Could not write the backup file")
@@ -115,19 +119,81 @@ class AutoBackupManager @Inject constructor(
         prefs.edit().putString(K_RESULT, e.message ?: "failed").apply()
     }
 
-    /** Keeps only the newest [KEEP] backup files in [dir]. */
+    /**
+     * Keeps only the newest [KEEP] AUTOMATIC backups in [dir]. Manual copies are
+     * rotated separately (newest [KEEP_MANUAL]) — previously every .mvlbak was
+     * counted together, so daily auto backups silently deleted manual ones.
+     */
     private fun rotate(dir: DocumentFile) {
-        dir.listFiles()
-            .filter { it.name?.endsWith(".mvlbak") == true }
-            .sortedByDescending { it.lastModified() }
-            .drop(KEEP)
-            .forEach { runCatching { it.delete() } }
+        val files = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
+        val meta = files.map { (name, f) -> name to f.lastModified() }
+        (BackupNaming.toRotate(meta, BackupNaming.Kind.AUTO, KEEP) +
+            BackupNaming.toRotate(meta, BackupNaming.Kind.MANUAL, KEEP_MANUAL))
+            .forEach { runCatching { files[it]?.delete() } }
+    }
+
+    /**
+     * Copies a manual backup into the external backup folder (when one is set) so
+     * it survives uninstalling the app. Returns true when copied.
+     */
+    fun copyToFolder(file: java.io.File): Boolean = runCatching {
+        val tree = folderUri ?: return false
+        val dir = DocumentFile.fromTreeUri(context, tree) ?: return false
+        if (!dir.canWrite()) return false
+        val target = dir.findFile(file.name) ?: dir.createFile(MIME, file.name) ?: return false
+        context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+            file.inputStream().use { it.copyTo(out) }
+        } ?: return false
+        rotate(dir)
+        true
+    }.getOrDefault(false)
+
+    /** One restorable backup, wherever it lives. */
+    data class Entry(
+        val name: String,
+        val uri: Uri,
+        val kind: BackupNaming.Kind,
+        /** Best known creation time (from the name, else the file date). */
+        val date: Long,
+        val size: Long,
+        val inExternalFolder: Boolean
+    )
+
+    /**
+     * Every backup the app can restore from: manual + safety copies inside the app,
+     * and automatic + manual copies in the external folder. Newest first; a manual
+     * backup present in both places is listed once (the external copy).
+     */
+    fun listBackups(): List<Entry> {
+        val out = LinkedHashMap<String, Entry>()
+        folderUri?.let { tree ->
+            runCatching {
+                DocumentFile.fromTreeUri(context, tree)?.listFiles()?.forEach { f ->
+                    val name = f.name ?: return@forEach
+                    val kind = BackupNaming.kindOf(name, inAppStorage = false) ?: return@forEach
+                    out[name] = Entry(
+                        name, f.uri, kind,
+                        BackupNaming.timestampOf(name) ?: f.lastModified(), f.length(), true
+                    )
+                }
+            }
+        }
+        backupManager.localBackups().forEach { f ->
+            val kind = BackupNaming.kindOf(f.name, inAppStorage = true) ?: return@forEach
+            if (out.containsKey(f.name)) return@forEach
+            out[f.name] = Entry(
+                f.name, Uri.fromFile(f), kind,
+                BackupNaming.timestampOf(f.name) ?: f.lastModified(), f.length(), false
+            )
+        }
+        return out.values.sortedByDescending { it.date }
     }
 
     companion object {
         const val RESULT_OK = "ok"
         private const val WORK = "auto_backup"
         private const val KEEP = 5
+        private const val KEEP_MANUAL = 10
         private const val MIME = "application/octet-stream"
         private const val PREFS = "mvl_backup_prefs"
         private const val K_ENABLED = "enabled"
