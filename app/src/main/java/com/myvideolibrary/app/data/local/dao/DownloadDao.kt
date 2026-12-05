@@ -30,6 +30,10 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY download_date DESC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
+    /** Complete snapshot for backup/restore. */
+    @Query("SELECT * FROM downloads ORDER BY download_date DESC")
+    suspend fun getAllOnce(): List<DownloadEntity>
+
     @Query("SELECT * FROM downloads WHERE status IN (:statuses) ORDER BY download_date ASC")
     fun observeByStatuses(statuses: List<String>): Flow<List<DownloadEntity>>
 

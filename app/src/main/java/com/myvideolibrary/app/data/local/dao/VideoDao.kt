@@ -67,6 +67,10 @@ interface VideoDao {
     @Query("SELECT * FROM videos ORDER BY created_date ASC")
     suspend fun getAllOnce(): List<VideoEntity>
 
+    /** Stable default ordering used when creating or repairing a manual order list. */
+    @Query("SELECT id FROM videos ORDER BY created_date DESC, id DESC")
+    suspend fun getAllIdsNewestFirst(): List<Long>
+
     /**
      * Flexible, sorted, filtered library query backing Paging 3. The query is
      * assembled in the repository so sort order and filters can vary at runtime.

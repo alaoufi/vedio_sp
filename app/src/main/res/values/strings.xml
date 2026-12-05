@@ -48,6 +48,7 @@
     <string name="sort_size_large">Size (largest)</string>
     <string name="sort_size_small">Size (smallest)</string>
     <string name="sort_category">Category</string>
+    <string name="sort_manual">Manual order</string>
 
     <!-- Folders -->
     <string name="new_folder">New folder</string>
@@ -156,6 +157,7 @@
     <string name="done">Done</string>
     <string name="reset">Reset</string>
     <string name="playback_error">Unable to play this video</string>
+    <string name="playback_error_detail">Unable to play this video (error: %1$s)</string>
     <string name="brightness_label">Brightness %1$d%%</string>
     <string name="seek_forward">⏩ +10s</string>
     <string name="seek_back">⏪ −10s</string>
@@ -287,14 +289,17 @@
     <string name="clear_cache">Clear cache</string>
     <string name="cache_cleared">Cache cleared</string>
     <string name="backup">Backup</string>
-    <string name="backup_desc">Export an encrypted backup file</string>
+    <string name="backup_desc">Save a password-free archive with library data and readable media files. Large libraries need more storage. Device PINs, category passwords and storage permissions are excluded.</string>
     <string name="restore">Restore</string>
+    <string name="restore_data">Restore data</string>
     <string name="enable">Enable</string>
     <string name="auto_backup">Automatic backup</string>
     <string name="auto_backup_off">Off — tap to protect your library</string>
     <string name="auto_backup_never">not yet</string>
     <string name="auto_backup_on_format">On · %1$s · last: %2$s</string>
-    <string name="auto_backup_intro">Automatically save an encrypted backup to a folder you choose. Because the folder is outside the app, it survives uninstalling or clearing the app. Choose a folder to continue.</string>
+    <string name="auto_backup_incomplete">Last archive omitted %d unreadable media file(s).</string>
+    <string name="auto_backup_intro">Automatically save a full, password-free archive—including readable media files—to a folder you choose. The archive is not encrypted and may be large. The external folder survives uninstalling or clearing app data.</string>
+    <string name="auto_backup_password_free_notice">The archive is not encrypted. Anyone who can access the selected folder can read its library data and media, so choose a private folder with enough free space.</string>
     <string name="auto_backup_choose_folder">Choose folder</string>
     <string name="auto_backup_change_folder">Change folder</string>
     <string name="auto_backup_now">Back up now</string>
@@ -302,28 +307,37 @@
     <string name="auto_backup_disabled">Automatic backup turned off</string>
     <string name="auto_backup_running">Backing up…</string>
     <string name="auto_backup_done">Backup saved</string>
+    <string name="auto_backup_done_summary">Backup saved: %1$d of %2$d clips included; %3$d media files unavailable; %4$s of video data.</string>
     <string name="auto_backup_failed">Backup failed: %1$s</string>
-    <string name="recover_storage">Recover clips from storage</string>
-    <string name="recover_storage_desc">Rebuild the library from video files still on the device</string>
-    <string name="recover_storage_confirm">This scans the app\'s storage and re-adds any video files that aren\'t in your library. Use it if the library looks empty but the files are still on the device.</string>
-    <string name="recover_storage_run">Recover</string>
-    <string name="recover_storage_running">Scanning storage…</string>
-    <string name="recover_storage_done">Recovered %1$d clip(s). Pull down to refresh the library.</string>
-    <string name="recover_storage_nothing">Nothing to recover — every file on disk is already in your library.</string>
-    <string name="recover_storage_no_files">No media files were found in the app\'s storage.</string>
-    <string name="recover_storage_failed">Recovery failed.</string>
+    <string name="recover_storage">Repair clip links</string>
+    <string name="recover_storage_desc">Checks existing files and repairs an original record only when filename and size match uniquely</string>
+    <string name="recover_storage_confirm">Scans app media files for an exact filename and byte-size match to an existing clip record. It changes only that record\'s path when the match is unique. It does not copy, create, or delete files, add database records, or change titles, categories, or metadata. No password is required.</string>
+    <string name="recover_storage_run">Start maintenance</string>
+    <string name="recover_storage_running">Scanning files and matching paths…</string>
+    <string name="recover_storage_done">Maintenance complete: repaired %1$d link(s), %2$d ambiguous match(es) left for review, %3$d file(s) had no match, and %4$d record(s) already point to an existing file. No files were copied or created.</string>
+    <string name="recover_storage_nothing">Scan complete; no links need repair.</string>
+    <string name="recover_storage_no_files">No media files were found in the app folders to scan. Nothing was changed.</string>
+    <string name="recover_storage_failed">Maintenance failed; no files were copied or deleted.</string>
     <string name="set_pin">Set PIN</string>
     <string name="save">Save</string>
     <string name="pin_length_error">PIN must be 4–12 digits</string>
-    <string name="backup_encrypt_title">Encrypt backup</string>
-    <string name="backup_encrypt_message">Choose a password. You will need it to restore.</string>
-    <string name="backup_password_hint">Password</string>
+    <string name="backup_encrypt_title">Encrypted older backup</string>
+    <string name="backup_encrypt_message">Only older encrypted backups require a password. New backups are password-free.</string>
+    <string name="backup_password_hint">Password for the older encrypted backup</string>
     <string name="export">Export</string>
     <string name="password_too_short">Password must be at least 6 characters</string>
-    <string name="restore_title">Restore backup</string>
-    <string name="restore_message">Enter the password used to create this backup.</string>
+    <string name="restore_title">Restore data</string>
+    <string name="restore_message">This older backup is encrypted. Enter the exact password used when it was created.</string>
+    <string name="restore_latest_auto">Latest valid automatic backup</string>
+    <string name="restore_choose_file">Choose a manual backup file</string>
+    <string name="restore_auto_unavailable">No readable automatic backup was found. Choose a backup file instead.</string>
+    <string name="backup_restore_preview_title">Review before restoring data</string>
+    <string name="backup_restore_preview">Contains %1$d clip records and %2$d categories (%3$d categorized clips). Playable now or media in archive: %4$d. Unavailable local media: %5$d. Link-only records: %6$d (remote availability is not checked). Media bytes recorded in archive: %7$d clips, %8$s. Restoring does not delete existing media; it reuses matching files and adds an unmatched clip only when its media or link is available. Repeating the same archive is protected against duplicate clip records. Missing media bytes cannot be recreated from metadata-only backups. Device PINs, biometric settings, category/vault password hashes and external storage permissions are excluded.</string>
+    <string name="restore_metadata_only">Restore metadata only</string>
     <string name="backup_exported">Backup saved: %1$s</string>
+    <string name="backup_export_summary">Saved %1$s: included media for %2$d of %3$d clips; %4$d unavailable; %5$s of video files. The archive is unencrypted.</string>
     <string name="backup_restored">Restored %1$d videos</string>
+    <string name="backup_restore_summary">Restore complete: %1$d added, %2$d matched, %3$d categories in backup, %4$d local media files matched, %5$d unavailable local files, %6$d link-only records.</string>
     <string name="backup_restore_failed">Restore failed — wrong password or corrupt file</string>
 
     <!-- Per-video actions -->
@@ -332,6 +346,8 @@
     <string name="action_share">Share</string>
     <string name="rename">Rename</string>
     <string name="more_options">More options</string>
+    <string name="move_video_up">Move up in manual order</string>
+    <string name="move_video_down">Move down in manual order</string>
     <string name="open_source">Open in source</string>
     <string name="favorite">Add to favorites</string>
     <string name="unfavorite">Remove from favorites</string>

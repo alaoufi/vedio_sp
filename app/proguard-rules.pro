@@ -20,6 +20,14 @@
 -keepclassmembers,allowobfuscation class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }
+-keep class com.myvideolibrary.app.data.backup.BackupData { *; }
+-keep class com.myvideolibrary.app.data.local.entity.VideoEntity { *; }
+-keep class com.myvideolibrary.app.data.local.entity.FolderEntity { *; }
+-keep class com.myvideolibrary.app.data.local.entity.SettingsEntity { *; }
+-keep class com.myvideolibrary.app.data.local.entity.DownloadEntity { *; }
+-keep class com.myvideolibrary.app.data.local.entity.PlaylistEntity { *; }
+-keep class com.myvideolibrary.app.data.local.entity.PlaylistVideoEntity { *; }
+-keep class com.myvideolibrary.app.data.local.entity.SavedSearchEntity { *; }
 -keep class com.myvideolibrary.app.provider.model.** { *; }
 
 # ---- Retrofit / OkHttp ----

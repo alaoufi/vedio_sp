@@ -57,6 +57,7 @@ class PlayerActivity : AppCompatActivity() {
     private var looping = false
 
     private var player: ExoPlayer? = null
+    private var standardFallbackAttempted = false
     private var controlsLocked = false
     private var backgroundPlayback = false
     private var videoId = -1L
@@ -476,10 +477,23 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun sourceUri(source: String): Uri = when {
-        source.startsWith("content://") ||
-            source.startsWith("http") ||
-            source.startsWith("file://") -> Uri.parse(source)
-        else -> Uri.fromFile(java.io.File(source))
+        source.startsWith("content://", ignoreCase = true) ||
+            source.startsWith("http://", ignoreCase = true) ||
+            source.startsWith("https://", ignoreCase = true) -> Uri.parse(source)
+        else -> {
+            val path = if (source.startsWith("file://", ignoreCase = true)) {
+                Uri.parse(source).path ?: source
+            } else source
+            val file = java.io.File(path)
+            // Use the same content URI route that successfully shares app-private
+            // videos with VLC. Keep file:// as a compatibility fallback for paths
+            // outside the configured FileProvider roots.
+            runCatching {
+                androidx.core.content.FileProvider.getUriForFile(
+                    this, "$packageName.fileprovider", file
+                )
+            }.getOrElse { Uri.fromFile(file) }
+        }
     }
 
     /** MediaItem for [uri], with the user's chosen subtitle sidecar if any. */
@@ -512,6 +526,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun preparePlayer(source: String, resumeMs: Long) {
         if (player != null) return
+        standardFallbackAttempted = false
         // Start playback as soon as ~0.5s is buffered instead of ExoPlayer's
         // default 2.5s, so a tapped clip starts almost immediately.
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
@@ -550,28 +565,75 @@ class PlayerActivity : AppCompatActivity() {
         audioEffects?.release()
         audioEffects = com.myvideolibrary.app.util.PlayerAudioEffects(sessionId)
             .also { it.apply(effectPreset) }
+        player = exo
         binding.playerView.player = exo
-
         currentSource = source
+        attachPlayerListener(exo, source, allowFallback = true)
         exo.setMediaItem(buildMediaItem(sourceUri(source)))
         exo.playWhenReady = true
         // Always start a clip from the beginning; the saved position is intentionally
         // ignored so reopening a clip replays it rather than resuming mid-way.
         exo.setPlaybackSpeed(speeds[speedIndex])
         exo.prepare()
+    }
 
+    private fun attachPlayerListener(
+        exo: ExoPlayer,
+        source: String,
+        allowFallback: Boolean
+    ) {
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 // Show the spinner while buffering so it's clear playback is loading.
+                if (player !== exo) return
                 binding.loadingBar.isVisible = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_ENDED) onClipEnded()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                binding.errorText.isVisible = true
-                binding.errorText.text = getString(R.string.playback_error)
+                if (player !== exo) return
+                if (allowFallback && !standardFallbackAttempted) {
+                    standardFallbackAttempted = true
+                    startStandardPlayerFallback(source, exo.currentPosition)
+                } else {
+                    showPlaybackError(error)
+                }
             }
         })
-        player = exo
+    }
+
+    /** Retry once with Media3's standard renderer/audio pipeline for device compatibility. */
+    private fun startStandardPlayerFallback(source: String, positionMs: Long) {
+        val oldPlayer = player
+        binding.errorText.isVisible = false
+        binding.loadingBar.isVisible = true
+        binding.playerView.player = null
+        audioEffects?.release()
+        audioEffects = null
+        player = null
+        runCatching { oldPlayer?.release() }
+
+        val fallback = ExoPlayer.Builder(this).build()
+        player = fallback
+        binding.playerView.player = fallback
+        currentSource = source
+        fallback.setMediaItem(buildMediaItem(sourceUri(source)))
+        if (positionMs > 0L) fallback.seekTo(positionMs)
+        fallback.setPlaybackSpeed(speeds[speedIndex])
+        attachPlayerListener(fallback, source, allowFallback = false)
+        fallback.playWhenReady = true
+        fallback.prepare()
+    }
+
+    private fun showPlaybackError(error: androidx.media3.common.PlaybackException) {
+        val cause = error.cause
+        val details = listOfNotNull(
+            error.errorCodeName,
+            cause?.javaClass?.simpleName,
+            cause?.message ?: error.message
+        ).distinct().joinToString(" — ").replace('\n', ' ').take(180)
+        binding.loadingBar.isVisible = false
+        binding.errorText.isVisible = true
+        binding.errorText.text = getString(R.string.playback_error_detail, details)
     }
 
     /** Applies the user's end-of-clip preference: stop, repeat, or play next. */

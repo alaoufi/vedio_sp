@@ -91,7 +91,11 @@ data class SettingsEntity(
 
     /** [com.myvideolibrary.app.data.model.EndOfClipAction.id] — stop/repeat/next. */
     @ColumnInfo(name = "end_of_clip_action")
-    val endOfClipAction: String = "next"
+    val endOfClipAction: String = "next",
+
+    /** Comma-separated video IDs in user-defined library order. */
+    @ColumnInfo(name = "manual_order")
+    val manualOrder: String? = null
 ) {
     companion object {
         const val SINGLETON_ID = 1

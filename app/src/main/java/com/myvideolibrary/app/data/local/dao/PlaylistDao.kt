@@ -16,6 +16,15 @@ interface PlaylistDao {
     @Insert
     suspend fun insert(playlist: PlaylistEntity): Long
 
+    @Query("SELECT * FROM playlists ORDER BY created_date ASC")
+    suspend fun getAllOnce(): List<PlaylistEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPlaylistVideo(ref: PlaylistVideoEntity): Long
+
+    @Query("SELECT * FROM playlist_videos ORDER BY playlist_id, position")
+    suspend fun getAllVideoRefsOnce(): List<PlaylistVideoEntity>
+
     @Query("UPDATE playlists SET name = :name WHERE id = :id")
     suspend fun rename(id: Long, name: String)
 

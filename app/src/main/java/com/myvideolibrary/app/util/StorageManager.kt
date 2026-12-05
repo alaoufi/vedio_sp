@@ -20,6 +20,11 @@ class StorageManager @Inject constructor(
     val downloadsDir: File by lazy { subDir("downloads") }
     val backupsDir: File by lazy { subDir("backups") }
 
+    /** Existing media folders only; read-only scans must not create missing folders. */
+    fun existingMediaDirs(): List<File> =
+        listOf(File(context.filesDir, "videos"), File(context.filesDir, "downloads"))
+            .filter { it.isDirectory }
+
     private fun subDir(name: String): File =
         File(context.filesDir, name).apply { if (!exists()) mkdirs() }
 

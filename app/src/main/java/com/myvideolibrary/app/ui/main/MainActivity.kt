@@ -932,6 +932,8 @@ class MainActivity : AppCompatActivity() {
             0, 9, 1,
             getString(if (video.isFavorite) R.string.unfavorite else R.string.favorite)
         )
+        popup.menu.add(0, 17, 2, getString(R.string.move_video_up))
+        popup.menu.add(0, 18, 3, getString(R.string.move_video_down))
         // Saved links can be downloaded to a local file on demand.
         if (video.isLinkOnly) popup.menu.add(0, 7, 2, getString(R.string.download))
         popup.menu.add(0, 2, 3, getString(R.string.action_share))
@@ -966,6 +968,8 @@ class MainActivity : AppCompatActivity() {
                 6 -> { confirmDeleteSingle(video); true }
                 8 -> { openSource(video); true }
                 9 -> { viewModel.toggleFavorite(video); true }
+                17 -> { viewModel.moveVideoInManualOrder(video.id, -1); true }
+                18 -> { viewModel.moveVideoInManualOrder(video.id, 1); true }
                 14 -> { showAddToPlaylist(video); true }
                 15 -> { showQuickPreview(video); true }
                 10 -> { showFileInfo(video); true }
@@ -1430,14 +1434,15 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.sort_duration_short),
             getString(R.string.sort_size_large),
             getString(R.string.sort_size_small),
-            getString(R.string.sort_category)
+            getString(R.string.sort_category),
+            getString(R.string.sort_manual)
         )
         val orders = arrayOf(
             SortOrder.DATE_ADDED_DESC, SortOrder.DATE_ADDED_ASC,
             SortOrder.NAME_ASC, SortOrder.NAME_DESC,
             SortOrder.DURATION_DESC, SortOrder.DURATION_ASC,
             SortOrder.SIZE_DESC, SortOrder.SIZE_ASC,
-            SortOrder.CATEGORY_ASC
+            SortOrder.CATEGORY_ASC, SortOrder.MANUAL
         )
         val current = orders.indexOf(viewModel.uiState.value.sortOrder).coerceAtLeast(0)
         AlertDialog.Builder(this)

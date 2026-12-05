@@ -2,7 +2,7 @@ name: Build APK
 
 # Builds a debug APK on every push and publishes it to a GitHub Release so it has a
 # stable, direct download link:
-#   https://github.com/alaoufi/vedio_sp/releases/download/apk-latest/app-debug.apk
+#   https://github.com/alaoufi/vedio_sp/releases/download/apk-latest/vedio_lb.apk
 # The APK is also uploaded as a run artifact.
 on:
   push:
@@ -34,9 +34,11 @@ jobs:
 
       - name: Build debug APK
         run: >-
+          VERSION_CODE=$((249 + ${{ github.run_number }}));
+          VERSION_NAME=1.0.${VERSION_CODE};
           ./gradlew assembleDebug --stacktrace
-          -PversionCode=${{ github.run_number }}
-          -PversionName=1.0.${{ github.run_number }}
+          -PversionCode=${VERSION_CODE}
+          -PversionName=${VERSION_NAME}
 
       - name: Upload APK artifact
         if: success()
@@ -46,11 +48,12 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Remove old APK assets (renamed to vedio_lb.apk)
+      - name: Remove old APK assets
         if: success()
         run: |
           gh release delete-asset apk-latest app-debug.apk -y || true
           gh release delete-asset apk-latest مكتبة-الفيديو.apk -y || true
+          gh release delete-asset apk-latest vedio_lb.apk -y || true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -59,8 +62,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: My Video Library — v1.0.${{ github.run_number }}
+          name: My Video Library — v1.0.${{ 249 + github.run_number }}
           body: |
-            Version 1.0.${{ github.run_number }} (debug), rebuilt automatically on each push.
+            Version 1.0.${{ 249 + github.run_number }} (debug), rebuilt automatically on each push.
             Direct link: https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb.apk
           files: app/build/outputs/apk/debug/*.apk

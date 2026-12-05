@@ -1,6 +1,5 @@
 package com.myvideolibrary.app.ui.security
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
@@ -26,25 +25,10 @@ class LockActivity : AppCompatActivity() {
 
     @Inject lateinit var securityManager: SecurityManager
     @Inject lateinit var appLockManager: AppLockManager
-    @Inject lateinit var licenseManager: com.myvideolibrary.app.security.LicenseManager
-    @Inject lateinit var billingManager: com.myvideolibrary.app.security.BillingManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applySecureFlags()
-
-        // Start the free trial automatically on first launch (offline).
-        licenseManager.ensureTrial()
-        // Refresh the Play subscription in the background for next time.
-        billingManager.refresh()
-
-        // License gate: an active Play subscription unlocks automatically; otherwise
-        // the offline licence/trial decides. Store payment needs no manual step.
-        if (!billingManager.isEntitledCached() && licenseManager.needsActivation()) {
-            startActivity(Intent(this, ActivationActivity::class.java))
-            finish()
-            return
-        }
 
         if (!appLockManager.shouldLock()) {
             proceed()
@@ -109,7 +93,7 @@ class LockActivity : AppCompatActivity() {
 
     private fun proceed() {
         appLockManager.markAuthenticated()
-        startActivity(Intent(this, com.myvideolibrary.app.ui.main.MainActivity::class.java))
+        startActivity(android.content.Intent(this, com.myvideolibrary.app.ui.main.MainActivity::class.java))
         finish()
     }
 }

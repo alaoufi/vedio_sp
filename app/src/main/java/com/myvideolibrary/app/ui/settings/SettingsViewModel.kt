@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bumptech.glide.Glide
 import com.myvideolibrary.app.data.backup.BackupManager
+import com.myvideolibrary.app.data.backup.BackupPreview
 import com.myvideolibrary.app.data.model.AppTheme
 import com.myvideolibrary.app.data.repository.SettingsRepository
 import com.myvideolibrary.app.security.SecurityManager
+import com.myvideolibrary.app.util.Formatters
 import com.myvideolibrary.app.util.StorageManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -144,10 +146,10 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun export(password: String) {
+    fun export() {
         viewModelScope.launch {
             try {
-                val file = backupManager.export(password)
+                val file = backupManager.export()
                 _state.value = _state.value.copy(
                     message = context.getString(
                         com.myvideolibrary.app.R.string.backup_exported, file.name
@@ -160,12 +162,42 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun restore(uri: Uri, password: String) {
+    /** Streams the full password-free archive directly into the user-selected document. */
+    fun saveBackup(uri: Uri) {
         viewModelScope.launch {
             try {
-                val count = backupManager.restore(uri, password)
+                val summary = withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri, "w")?.use { output ->
+                        backupManager.writeBackup(output)
+                    } ?: error("Could not open the selected destination")
+                }
+                val displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "backup.mvlbak"
                 postMessage(context.getString(
-                    com.myvideolibrary.app.R.string.backup_restored, count
+                    com.myvideolibrary.app.R.string.backup_export_summary,
+                    displayName,
+                    summary.archivedVideoCount,
+                    summary.videoCount,
+                    summary.missingVideoCount,
+                    Formatters.fileSize(summary.mediaBytes)
+                ))
+            } catch (e: Exception) {
+                postMessage(e.message ?: "Backup failed")
+            }
+        }
+    }
+
+    fun restore(uri: Uri, password: String? = null, metadataOnly: Boolean = false) {
+        viewModelScope.launch {
+            try {
+                val result = backupManager.restore(uri, password, metadataOnly)
+                postMessage(context.getString(
+                    com.myvideolibrary.app.R.string.backup_restore_summary,
+                    result.added,
+                    result.merged,
+                    result.categoryNames.size,
+                    result.playableMedia,
+                    result.missingMedia,
+                    result.linkOnlyMedia
                 ))
                 refresh()
             } catch (e: Exception) {
@@ -173,6 +205,14 @@ class SettingsViewModel @Inject constructor(
             }
         }
     }
+
+    /** Safe recovery path: merge metadata onto matches only; never insert video rows. */
+    fun restoreMetadataOnly(uri: Uri, password: String? = null) =
+        restore(uri, password, metadataOnly = true)
+
+    /** Reads backup contents and media-path availability without changing app data. */
+    suspend fun inspectBackup(uri: Uri, password: String? = null): BackupPreview =
+        backupManager.inspect(uri, password)
 
     fun consumeMessage() { _state.value = _state.value.copy(message = null) }
 

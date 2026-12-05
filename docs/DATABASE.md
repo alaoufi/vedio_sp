@@ -11,7 +11,7 @@
 |--------|--------|
 | المحرّك | **Room 2.6.1** فوق **SQLCipher 4.5.4** (SQLite مشفّر) |
 | اسم الملف | `my_video_library.db` (داخل التخزين الخاص للتطبيق) |
-| رقم الإصدار الحالي | **15** |
+| رقم الإصدار الحالي | **16** |
 | التشفير | AES — المفتاح لا يُخزَّن أبدًا كنص صريح |
 | مصدر المفتاح | `DatabaseKeyManager` → عبارة مرور عشوائية محفوظة في `EncryptedSharedPreferences` المدعومة بـ **Android Keystore** |
 | فئة القاعدة | `com.myvideolibrary.app.data.local.AppDatabase` |
@@ -26,8 +26,7 @@ val factory = SupportFactory(passphrase)         // net.sqlcipher.database.Suppo
 
 Room.databaseBuilder(context, AppDatabase::class.java, "my_video_library.db")
     .openHelperFactory(factory)                  // ← التشفير
-    .addMigrations(MIGRATION_1_2, … , MIGRATION_14_15)
-    .fallbackToDestructiveMigrationOnDowngrade()
+    .addMigrations(MIGRATION_1_2, … , MIGRATION_15_16)
     .build()
 ```
 
@@ -53,7 +52,7 @@ Room.databaseBuilder(context, AppDatabase::class.java, "my_video_library.db")
 
 ---
 
-## 3. مخطّط الجداول (v15)
+## 3. مخطّط الجداول (v16)
 
 ### 3.1 `videos` — الجدول المركزي
 
@@ -108,7 +107,7 @@ Room.databaseBuilder(context, AppDatabase::class.java, "my_video_library.db")
 `pin_hash`, `biometric_enabled`, `hide_preview_in_recents`, `prevent_screenshots`,
 `auto_cleanup_enabled`, `category_order`, `hidden_categories`,
 `category_passwords`, `manage_categories_password`, `private_vault_password`,
-`end_of_clip_action`.
+`end_of_clip_action`, `manual_order`.
 
 ### 3.5 `playlists` / `playlist_videos`
 - `playlists`: `id`, `name` (NOT NULL), `created_date` (NOT NULL).
@@ -166,6 +165,7 @@ Room.databaseBuilder(context, AppDatabase::class.java, "my_video_library.db")
 | 12→13 | جدولا `playlists` و`playlist_videos` + فهارسهما |
 | 13→14 | جدول `saved_searches` |
 | 14→15 | `videos.is_private` + `settings.private_vault_password` |
+| 15→16 | `settings.manual_order` (nullable؛ لا يحذف بيانات قائمة التشغيل) |
 
 > **ملاحظة:** أنماط الحماية الثلاثة أُضيفت **دون ترحيل جديد** — النمط يُخزَّن كحقل
 > ثالث داخل نص `category_passwords` الموجود، والأسطر القديمة تبقى صالحة.
@@ -179,7 +179,7 @@ Room.databaseBuilder(context, AppDatabase::class.java, "my_video_library.db")
 
 ---
 
-## 6. سكربت بناء المخطّط يدويًا (v15)
+## 6. سكربت بناء المخطّط يدويًا (v16)
 
 سكربت SQL تمثيلي لإنشاء القاعدة من الصفر (لأدوات فحص/تصحيح خارجية على نسخة غير
 مشفّرة). داخل التطبيق يتولّى Room الإنشاء تلقائيًا.
@@ -276,7 +276,8 @@ CREATE TABLE settings (
   category_passwords TEXT,
   manage_categories_password TEXT,
   private_vault_password TEXT,
-  end_of_clip_action TEXT NOT NULL DEFAULT 'next'
+  end_of_clip_action TEXT NOT NULL DEFAULT 'next',
+  manual_order TEXT
 );
 INSERT INTO settings(id) VALUES (1);   -- الصف المفرد
 

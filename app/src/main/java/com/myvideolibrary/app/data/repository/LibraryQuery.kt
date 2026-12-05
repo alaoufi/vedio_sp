@@ -30,7 +30,8 @@ data class LibraryQuery(
     val mediaTypes: Set<String> = emptySet(),
     /** Show videos carrying any of these tags; empty means no tag filter. */
     val tags: Set<String> = emptySet(),
-    val sortOrder: SortOrder = SortOrder.DATE_ADDED_DESC
+    val sortOrder: SortOrder = SortOrder.DATE_ADDED_DESC,
+    val manualOrderIds: List<Long> = emptyList()
 ) {
 
     /** Builds a safe, parameter-bound query for [VideoDao.pagingSource]. */
@@ -110,6 +111,18 @@ data class LibraryQuery(
             SortOrder.CATEGORY_ASC ->
                 "ORDER BY (category IS NULL OR TRIM(category) = '') ASC, " +
                     "category COLLATE NOCASE ASC, title COLLATE NOCASE ASC"
+            SortOrder.MANUAL -> {
+                val ids = manualOrderIds.distinct()
+                if (ids.isEmpty()) {
+                    "ORDER BY created_date DESC, id DESC"
+                } else {
+                    // IDs are parsed as positive Longs; interpolation avoids SQLite's
+                    // bind-variable limit for libraries with many clips.
+                    val cases = ids.mapIndexed { index, id -> "WHEN $id THEN $index" }
+                        .joinToString(" ")
+                    "ORDER BY CASE id $cases ELSE ${ids.size} END, created_date DESC, id DESC"
+                }
+            }
         }
 
         val sql = "SELECT * FROM videos $where $orderBy"

@@ -15,7 +15,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.myvideolibrary.app.R
 import com.myvideolibrary.app.data.model.AppTheme
 import com.myvideolibrary.app.databinding.ActivitySettingsBinding
-import com.myvideolibrary.app.security.LicenseManager
 import com.myvideolibrary.app.util.Formatters
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
@@ -27,14 +26,17 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySettingsBinding
     private val viewModel: SettingsViewModel by viewModels()
 
-    @javax.inject.Inject lateinit var licenseManager: com.myvideolibrary.app.security.LicenseManager
     @javax.inject.Inject lateinit var okHttpClient: okhttp3.OkHttpClient
     @javax.inject.Inject lateinit var autoBackupManager: com.myvideolibrary.app.data.backup.AutoBackupManager
     @javax.inject.Inject lateinit var recoveryManager: com.myvideolibrary.app.data.repository.RecoveryManager
 
     private val restorePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { promptRestorePassword(it) } }
+    ) { uri -> uri?.let { inspectAndShowRestorePreview(it) } }
+
+    private val backupSavePicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> uri?.let(viewModel::saveBackup) }
 
     /** Picks the external folder that automatic backups are written to. */
     private val backupFolderPicker = registerForActivityResult(
@@ -77,7 +79,6 @@ class SettingsActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { finish() }
 
         binding.versionValue.text = com.myvideolibrary.app.BuildConfig.VERSION_NAME
-        binding.licenseValue.text = licenseStatusText()
 
         bindActions()
         observe()
@@ -122,16 +123,16 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.saveLocationRow.setOnClickListener { showSaveLocationDialog() }
         binding.clearCacheRow.setOnClickListener { viewModel.clearCache() }
-        binding.backupRow.setOnClickListener { promptBackupPassword() }
-        binding.restoreRow.setOnClickListener {
-            restorePicker.launch(arrayOf("*/*"))
+        binding.backupRow.setOnClickListener {
+            backupSavePicker.launch("vedio_sp_backup_${System.currentTimeMillis()}.mvlbak")
         }
+        binding.restoreRow.setOnClickListener { showRestoreOptions() }
         binding.autoBackupRow.setOnClickListener { showAutoBackupDialog() }
         binding.recoverRow.setOnClickListener { confirmRecoverFromStorage() }
         renderAutoBackup()
     }
 
-    /** Rebuilds the library from media files still on disk (e.g. after a DB reset). */
+    /** Repairs paths for existing rows only; this never creates, copies, or deletes media. */
     private fun confirmRecoverFromStorage() {
         AlertDialog.Builder(this)
             .setTitle(R.string.recover_storage)
@@ -139,12 +140,18 @@ class SettingsActivity : AppCompatActivity() {
             .setPositiveButton(R.string.recover_storage_run) { _, _ ->
                 Toast.makeText(this, R.string.recover_storage_running, Toast.LENGTH_SHORT).show()
                 lifecycleScope.launch {
-                    val result = runCatching { recoveryManager.recoverFromStorage() }.getOrNull()
+                    val result = runCatching { recoveryManager.repairBrokenLinks() }.getOrNull()
                     val msg = when {
                         result == null -> getString(R.string.recover_storage_failed)
-                        result.recovered > 0 -> getString(R.string.recover_storage_done, result.recovered)
-                        result.filesScanned == 0 -> getString(R.string.recover_storage_no_files)
-                        else -> getString(R.string.recover_storage_nothing)
+                        result.filesScanned == 0 && result.alreadyAvailable == 0 ->
+                            getString(R.string.recover_storage_no_files)
+                        else -> getString(
+                            R.string.recover_storage_done,
+                            result.repaired,
+                            result.ambiguous,
+                            result.missing,
+                            result.alreadyAvailable
+                        )
                     }
                     AlertDialog.Builder(this@SettingsActivity)
                         .setTitle(R.string.recover_storage)
@@ -169,7 +176,12 @@ class SettingsActivity : AppCompatActivity() {
             val last = autoBackupManager.lastBackupAt
                 .takeIf { it > 0 }?.let { Formatters.dateTime(it) }
                 ?: getString(R.string.auto_backup_never)
-            getString(R.string.auto_backup_on_format, folder, last)
+            val completeness = autoBackupManager.lastResult
+                ?.takeIf { it.startsWith("incomplete:") }
+                ?.substringAfter(':')?.toIntOrNull()
+                ?.let { getString(R.string.auto_backup_incomplete, it) }
+            getString(R.string.auto_backup_on_format, folder, last) +
+                (completeness?.let { "\n$it" } ?: "")
         }
     }
 
@@ -207,20 +219,13 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    /** After a folder is chosen, ask for the encryption password and turn it on. */
+    /** Enable password-free automatic backup in the folder the user selected. */
     private fun promptEnableAutoBackup(treeUri: Uri) {
-        val input = passwordField()
         AlertDialog.Builder(this)
             .setTitle(R.string.auto_backup)
-            .setMessage(R.string.backup_encrypt_message)
-            .setView(input)
+            .setMessage(R.string.auto_backup_password_free_notice)
             .setPositiveButton(R.string.enable) { _, _ ->
-                val pw = input.text.toString()
-                if (pw.length < 6) {
-                    Toast.makeText(this, R.string.password_too_short, Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                autoBackupManager.enable(treeUri, pw)
+                autoBackupManager.enable(treeUri)
                 renderAutoBackup()
                 runBackupNow()
             }
@@ -233,8 +238,14 @@ class SettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = autoBackupManager.backupNow()
             renderAutoBackup()
-            val msg = if (result.isSuccess) getString(R.string.auto_backup_done)
-            else getString(R.string.auto_backup_failed, autoBackupManager.lastResult ?: "")
+            val summary = result.getOrNull()
+            val msg = if (summary != null) getString(
+                R.string.auto_backup_done_summary,
+                summary.archivedVideoCount,
+                summary.videoCount,
+                summary.missingVideoCount,
+                Formatters.fileSize(summary.mediaBytes)
+            ) else getString(R.string.auto_backup_failed, autoBackupManager.lastResult ?: "")
             Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
         }
     }
@@ -277,7 +288,7 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Lets the user save/send the encrypted backup outside app-private storage. */
+    /** Lets the user share a password-free archive outside app-private storage. */
     private fun shareBackup(file: java.io.File) {
         val uri = androidx.core.content.FileProvider.getUriForFile(
             this, "$packageName.fileprovider", file
@@ -398,16 +409,6 @@ class SettingsActivity : AppCompatActivity() {
                         .show()
                 }
             }
-        }
-    }
-
-    private fun licenseStatusText(): String {
-        val days = licenseManager.daysLeft()
-        return when {
-            licenseManager.state() != LicenseManager.State.ACTIVE -> getString(R.string.license_inactive)
-            days == null -> getString(R.string.license_permanent)
-            licenseManager.isTrial() -> getString(R.string.license_trial_days, days)
-            else -> getString(R.string.license_sub_days, days)
         }
     }
 
@@ -541,21 +542,6 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun promptBackupPassword() {
-        val input = passwordField()
-        AlertDialog.Builder(this)
-            .setTitle(R.string.backup_encrypt_title)
-            .setMessage(R.string.backup_encrypt_message)
-            .setView(input)
-            .setPositiveButton(R.string.export) { _, _ ->
-                val pw = input.text.toString()
-                if (pw.length >= 6) viewModel.export(pw)
-                else Toast.makeText(this, R.string.password_too_short, Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-
     private fun promptRestorePassword(uri: Uri) {
         val input = passwordField()
         AlertDialog.Builder(this)
@@ -563,7 +549,81 @@ class SettingsActivity : AppCompatActivity() {
             .setMessage(R.string.restore_message)
             .setView(input)
             .setPositiveButton(R.string.restore) { _, _ ->
-                viewModel.restore(uri, input.text.toString())
+                val password = input.text.toString()
+                inspectAndShowRestorePreview(uri, password)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showRestoreOptions() {
+        val options = arrayOf(
+            getString(R.string.restore_latest_auto),
+            getString(R.string.restore_choose_file)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.restore_title)
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    lifecycleScope.launch {
+                        val latest = autoBackupManager.latestBackup()
+                        if (latest == null) {
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                R.string.restore_auto_unavailable,
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            inspectAndShowRestorePreview(latest.uri, latest.password)
+                        }
+                    }
+                } else {
+                    restorePicker.launch(arrayOf("*/*"))
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun inspectAndShowRestorePreview(uri: Uri, password: String? = null) {
+        lifecycleScope.launch {
+            runCatching { viewModel.inspectBackup(uri, password) }
+                .onSuccess { preview -> showRestorePreview(uri, password, preview) }
+                .onFailure { error ->
+                    if (password == null && error is com.myvideolibrary.app.data.backup.BackupPasswordRequiredException) {
+                        promptRestorePassword(uri)
+                    } else {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            R.string.backup_restore_failed,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+        }
+    }
+
+    private fun showRestorePreview(
+        uri: Uri,
+        password: String?,
+        preview: com.myvideolibrary.app.data.backup.BackupPreview
+    ) {
+        val message = getString(
+            R.string.backup_restore_preview,
+            preview.videoCount,
+            preview.categoryNames.size,
+            preview.categorizedVideoCount,
+            preview.playableMediaCount,
+            preview.missingMediaCount,
+            preview.linkOnlyCount,
+            preview.archivedVideoCount,
+            Formatters.fileSize(preview.archivedMediaBytes)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.backup_restore_preview_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.restore_data) { _, _ ->
+                viewModel.restore(uri, password, metadataOnly = false)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()

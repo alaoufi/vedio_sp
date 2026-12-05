@@ -8,8 +8,10 @@ import com.myvideolibrary.app.data.local.entity.FolderEntity
 import com.myvideolibrary.app.data.local.entity.SavedSearchEntity
 import com.myvideolibrary.app.data.local.entity.SettingsEntity
 import com.myvideolibrary.app.data.local.entity.VideoEntity
+import com.myvideolibrary.app.data.local.dao.VideoDao
 import com.myvideolibrary.app.data.model.LibraryViewMode
 import com.myvideolibrary.app.data.model.SortOrder
+import com.myvideolibrary.app.data.model.ManualOrder
 import com.myvideolibrary.app.data.model.SourceFilter
 import com.myvideolibrary.app.data.repository.FolderRepository
 import com.myvideolibrary.app.data.repository.LibraryQuery
@@ -70,7 +72,8 @@ class LibraryViewModel @Inject constructor(
     private val downloadManager: com.myvideolibrary.app.download.DownloadManager,
     private val providerRegistry: com.myvideolibrary.app.provider.ProviderRegistry,
     private val playlistDao: com.myvideolibrary.app.data.local.dao.PlaylistDao,
-    private val savedSearchDao: com.myvideolibrary.app.data.local.dao.SavedSearchDao
+    private val savedSearchDao: com.myvideolibrary.app.data.local.dao.SavedSearchDao,
+    private val videoDao: VideoDao
 ) : ViewModel() {
 
     /** Recently-played videos still in progress, for the "Continue watching" row. */
@@ -261,7 +264,8 @@ class LibraryViewModel @Inject constructor(
                     protectedOnly = extra.protectedMode,
                     mediaTypes = extra.mediaTypes,
                     tags = extra.tags,
-                    sortOrder = SortOrder.fromId(settings.sortOrder)
+                    sortOrder = SortOrder.fromId(settings.sortOrder),
+                    manualOrderIds = ManualOrder.parse(settings.manualOrder)
                 )
             }.collect { queryState.value = it }
         }
@@ -345,6 +349,25 @@ class LibraryViewModel @Inject constructor(
 
     fun setSortOrder(order: SortOrder) = viewModelScope.launch {
         settingsRepository.update { it.copy(sortOrder = order.id) }
+    }
+
+    /** Moves one clip by one slot and persists the complete library order. */
+    fun moveVideoInManualOrder(videoId: Long, direction: Int) = viewModelScope.launch {
+        if (direction != -1 && direction != 1) return@launch
+        val newestFirst = videoDao.getAllIdsNewestFirst()
+        val settings = settingsRepository.getSettings()
+        val ordered = ManualOrder.reconcile(
+            ManualOrder.parse(settings.manualOrder), newestFirst.toSet(), newestFirst
+        ).toMutableList()
+        val from = ordered.indexOf(videoId)
+        if (from < 0) return@launch
+        val to = (from + direction).coerceIn(0, ordered.lastIndex)
+        if (to == from) return@launch
+        val moved = ordered.removeAt(from)
+        ordered.add(to, moved)
+        settingsRepository.update {
+            it.copy(sortOrder = SortOrder.MANUAL.id, manualOrder = ManualOrder.encode(ordered))
+        }
     }
 
     fun toggleViewMode() = viewModelScope.launch {

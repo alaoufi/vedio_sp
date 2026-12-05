@@ -8,7 +8,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 
 /**
- * Periodic worker that writes an automatic encrypted backup to the user's chosen
+ * Periodic worker that writes an automatic password-free archive to the user's chosen
  * external folder. A no-op when auto-backup is disabled; retries on failure so a
  * temporarily-unavailable folder (e.g. an unmounted SD card) is picked up later.
  */

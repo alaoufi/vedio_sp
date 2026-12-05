@@ -11,20 +11,22 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Automatic, encrypted backups written to a **user-chosen external folder** (a SAF
+ * Automatic, password-free backups written to a **user-chosen external folder** (a SAF
  * tree). Because the folder lives outside app-private storage, its backups survive
  * uninstalling or clearing the app — the failure mode that can otherwise wipe the
  * whole library. A daily [AutoBackupWorker] and an on-demand [backupNow] both write
- * an encrypted `.mvlbak` there, keeping the most recent [KEEP] files.
+ * a `.mvlbak` there, keeping the most recent [KEEP] files.
  *
  * Config (enabled flag, folder uri, last-run info) is kept in ordinary prefs; the
- * backup password is kept in [EncryptedSharedPreferences]. Losing the password only
- * means re-entering it — unlike the database key, it is never catastrophic.
+ * A legacy password, if present from an earlier version, is retained only to read
+ * older encrypted backup files.
  */
 @Singleton
 class AutoBackupManager @Inject constructor(
@@ -51,13 +53,12 @@ class AutoBackupManager @Inject constructor(
     val lastBackupAt: Long get() = prefs.getLong(K_LAST, 0L)
     val lastResult: String? get() = prefs.getString(K_RESULT, null)
 
-    /** Turns on automatic backups to [treeUri], encrypted with [password]. */
-    fun enable(treeUri: Uri, password: String) {
+    /** Turns on password-free automatic backups to [treeUri]. */
+    fun enable(treeUri: Uri) {
         prefs.edit()
             .putBoolean(K_ENABLED, true)
             .putString(K_TREE, treeUri.toString())
             .apply()
-        runCatching { secure?.edit()?.putString(K_PASSWORD, password)?.apply() }
         schedule()
     }
 
@@ -77,24 +78,51 @@ class AutoBackupManager @Inject constructor(
     private fun password(): String? =
         runCatching { secure?.getString(K_PASSWORD, null) }.getOrNull()
 
-    /** Writes one encrypted backup into the chosen folder, rotating old ones. */
-    suspend fun backupNow(): kotlin.Result<Unit> = kotlin.runCatching {
+    /** Returns the newest automatic backup and any legacy stored password. */
+    suspend fun latestBackup(): LatestAutoBackup? = withContext(Dispatchers.IO) {
+        val tree = folderUri ?: return@withContext null
+        val dir = DocumentFile.fromTreeUri(context, tree) ?: return@withContext null
+        val legacyPassword = password()
+        val candidates = runCatching { dir.listFiles() }
+            .getOrDefault(emptyArray())
+            .filter { it.isFile && it.name?.endsWith(".mvlbak", ignoreCase = true) == true }
+            .sortedByDescending { it.lastModified() }
+        for (candidate in candidates) {
+            if (runCatching { backupManager.inspect(candidate.uri, legacyPassword) }.isSuccess) {
+                return@withContext LatestAutoBackup(candidate.uri, legacyPassword)
+            }
+        }
+        null
+    }
+
+    /** Writes one unencrypted archive into the chosen folder, rotating only after success. */
+    suspend fun backupNow(): kotlin.Result<BackupExportSummary> = kotlin.runCatching {
         val tree = folderUri ?: error("No backup folder chosen")
-        val pw = password() ?: error("No backup password set")
         val dir = DocumentFile.fromTreeUri(context, tree) ?: error("Backup folder unavailable")
         if (!dir.canWrite()) error("Backup folder is not writable")
 
-        val bytes = backupManager.exportBytes(pw)
         val name = "mvl_backup_${System.currentTimeMillis()}.mvlbak"
         val file = dir.createFile(MIME, name) ?: error("Could not create the backup file")
-        context.contentResolver.openOutputStream(file.uri)?.use { it.write(bytes) }
-            ?: error("Could not write the backup file")
+        val summary = try {
+            val exported = context.contentResolver.openOutputStream(file.uri)?.use { output ->
+                backupManager.writeBackup(output)
+            } ?: error("Could not write the backup file")
+            backupManager.inspect(file.uri)
+            exported
+        } catch (error: Throwable) {
+            runCatching { file.delete() }
+            throw error
+        }
 
         rotate(dir)
         prefs.edit()
             .putLong(K_LAST, System.currentTimeMillis())
-            .putString(K_RESULT, RESULT_OK)
+            .putString(
+                K_RESULT,
+                if (summary.missingVideoCount == 0) RESULT_OK else "incomplete:${summary.missingVideoCount}"
+            )
             .apply()
+        summary
     }.onFailure { e ->
         prefs.edit().putString(K_RESULT, e.message ?: "failed").apply()
     }
@@ -112,7 +140,7 @@ class AutoBackupManager @Inject constructor(
         const val RESULT_OK = "ok"
         private const val WORK = "auto_backup"
         private const val KEEP = 5
-        private const val MIME = "application/octet-stream"
+        private const val MIME = "application/zip"
         private const val PREFS = "mvl_backup_prefs"
         private const val SECURE_PREFS = "mvl_backup_secure"
         private const val K_ENABLED = "enabled"
@@ -122,3 +150,5 @@ class AutoBackupManager @Inject constructor(
         private const val K_PASSWORD = "password"
     }
 }
+
+data class LatestAutoBackup(val uri: Uri, val password: String?)

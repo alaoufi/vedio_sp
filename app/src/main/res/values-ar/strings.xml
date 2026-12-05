@@ -48,6 +48,7 @@
     <string name="sort_size_large">الحجم (الأكبر)</string>
     <string name="sort_size_small">الحجم (الأصغر)</string>
     <string name="sort_category">التصنيف</string>
+    <string name="sort_manual">ترتيب يدوي</string>
 
     <!-- Folders -->
     <string name="new_folder">مجلد جديد</string>
@@ -119,6 +120,7 @@
     <string name="done">تم</string>
     <string name="reset">إعادة تعيين</string>
     <string name="playback_error">تعذّر تشغيل هذا الفيديو</string>
+    <string name="playback_error_detail">تعذّر تشغيل الفيديو (رمز الخطأ: %1$s)</string>
     <string name="brightness_label">السطوع %1$d%%</string>
     <string name="seek_forward">⏩ +10 ثانية</string>
     <string name="seek_back">⏪ −10 ثانية</string>
@@ -250,14 +252,17 @@
     <string name="clear_cache">مسح الذاكرة المؤقتة</string>
     <string name="cache_cleared">تم مسح الذاكرة المؤقتة</string>
     <string name="backup">نسخ احتياطي</string>
-    <string name="backup_desc">تصدير ملف نسخة احتياطية مشفّر</string>
+    <string name="backup_desc">أرشيف بلا كلمة مرور يشمل بيانات المكتبة والوسائط المقروءة؛ قد يكون كبيرًا. لا يشمل PIN الجهاز أو كلمات حماية التصنيفات أو أذونات التخزين.</string>
     <string name="restore">استعادة</string>
+    <string name="restore_data">استرجاع البيانات</string>
     <string name="enable">تفعيل</string>
     <string name="auto_backup">النسخ الاحتياطي التلقائي</string>
     <string name="auto_backup_off">معطّل — اضغط لحماية مكتبتك</string>
     <string name="auto_backup_never">لم تتم بعد</string>
     <string name="auto_backup_on_format">مفعّل · %1$s · آخر نسخة: %2$s</string>
-    <string name="auto_backup_intro">احفظ نسخة احتياطية مشفّرة تلقائيًا في مجلد تختاره. بما أن المجلد خارج التطبيق، فإنه ينجو من حذف التطبيق أو مسح بياناته. اختر مجلدًا للمتابعة.</string>
+    <string name="auto_backup_incomplete">تعذّر إدراج %d ملف وسائط في آخر نسخة.</string>
+    <string name="auto_backup_intro">احفظ أرشيفًا كاملًا بلا كلمة مرور تلقائيًا في مجلد تختاره، ويشمل ملفات الوسائط المحلية القابلة للقراءة. الأرشيف غير مشفّر وقد يكون كبيرًا. المجلد الخارجي يبقى بعد حذف التطبيق أو مسح بياناته.</string>
+    <string name="auto_backup_password_free_notice">الأرشيف غير مشفّر؛ يستطيع كل من يصل إلى المجلد قراءة بيانات المكتبة والوسائط. اختر مجلدًا خاصًا به مساحة كافية.</string>
     <string name="auto_backup_choose_folder">اختر مجلدًا</string>
     <string name="auto_backup_change_folder">تغيير المجلد</string>
     <string name="auto_backup_now">انسخ الآن</string>
@@ -265,28 +270,37 @@
     <string name="auto_backup_disabled">أُوقف النسخ التلقائي</string>
     <string name="auto_backup_running">جارٍ النسخ…</string>
     <string name="auto_backup_done">تم حفظ النسخة الاحتياطية</string>
+    <string name="auto_backup_done_summary">حُفظت النسخة: أُدرجت وسائط %1$d من %2$d مقطعًا؛ تعذّر الوصول إلى %3$d ملف؛ حجم ملفات الفيديو %4$s.</string>
     <string name="auto_backup_failed">فشل النسخ: %1$s</string>
-    <string name="recover_storage">استرجاع المقاطع من التخزين</string>
-    <string name="recover_storage_desc">إعادة بناء المكتبة من ملفات الفيديو الموجودة على الجهاز</string>
-    <string name="recover_storage_confirm">يفحص هذا تخزين التطبيق ويعيد إضافة أي ملفات فيديو غير موجودة في مكتبتك. استخدمه إذا بدت المكتبة فارغة لكن الملفات ما زالت على الجهاز.</string>
-    <string name="recover_storage_run">استرجاع</string>
-    <string name="recover_storage_running">جارٍ فحص التخزين…</string>
-    <string name="recover_storage_done">تم استرجاع %1$d مقطعًا. اسحب للأسفل لتحديث المكتبة.</string>
-    <string name="recover_storage_nothing">لا شيء للاسترجاع — كل ملف على القرص موجود في مكتبتك.</string>
-    <string name="recover_storage_no_files">لم يُعثر على ملفات وسائط في تخزين التطبيق.</string>
-    <string name="recover_storage_failed">فشل الاسترجاع.</string>
+    <string name="recover_storage">صيانة روابط المقاطع</string>
+    <string name="recover_storage_desc">يفحص الملفات الموجودة ويربط السجل الأصلي عند تطابق الاسم والحجم بشكل مؤكد</string>
+    <string name="recover_storage_confirm">يفحص ملفات التطبيق بحثًا عن ملف يطابق سجل مقطع موجودًا بالاسم والحجم. يغيّر مسار السجل فقط إذا كانت المطابقة وحيدة. لا ينسخ أو ينشئ أو يحذف أي ملف، ولا ينشئ سجلات جديدة، ولا يغيّر التصنيف أو العنوان أو المعلومات. لا يلزم إدخال كلمة مرور.</string>
+    <string name="recover_storage_run">بدء الصيانة</string>
+    <string name="recover_storage_running">جارٍ فحص الملفات ومطابقة المسارات…</string>
+    <string name="recover_storage_done">انتهت الصيانة: أُصلح رابط %1$d، وبقي %2$d ملتبسًا للمراجعة، و%3$d ملفًا لم يُعثر على مطابق له، و%4$d سجلًا ملفه موجود بالفعل. لم تُنسخ أو تُنشأ ملفات.</string>
+    <string name="recover_storage_nothing">انتهى الفحص؛ لا توجد روابط تحتاج إلى إصلاح.</string>
+    <string name="recover_storage_no_files">لم يُعثر على ملفات وسائط لفحصها داخل مجلدات التطبيق. لم يتغير شيء.</string>
+    <string name="recover_storage_failed">فشلت الصيانة؛ لم تُنسخ أو تُحذف ملفات.</string>
     <string name="set_pin">تعيين رمز PIN</string>
     <string name="save">حفظ</string>
     <string name="pin_length_error">يجب أن يكون رمز PIN من 4 إلى 12 رقمًا</string>
-    <string name="backup_encrypt_title">تشفير النسخة الاحتياطية</string>
-    <string name="backup_encrypt_message">اختر كلمة مرور. ستحتاجها للاستعادة.</string>
-    <string name="backup_password_hint">كلمة المرور</string>
+    <string name="backup_encrypt_title">نسخة قديمة مشفّرة</string>
+    <string name="backup_encrypt_message">كلمة المرور مطلوبة للنسخ القديمة المشفّرة فقط. النسخ الجديدة بلا كلمة مرور.</string>
+    <string name="backup_password_hint">كلمة مرور النسخة القديمة المشفّرة</string>
     <string name="export">تصدير</string>
     <string name="password_too_short">يجب ألا تقل كلمة المرور عن 6 أحرف</string>
-    <string name="restore_title">استعادة نسخة احتياطية</string>
-    <string name="restore_message">أدخل كلمة المرور المستخدمة لإنشاء هذه النسخة.</string>
+    <string name="restore_title">استرجاع البيانات</string>
+    <string name="restore_message">هذه نسخة قديمة مشفّرة. أدخل كلمة المرور نفسها التي استُخدمت عند إنشائها.</string>
+    <string name="restore_latest_auto">أحدث نسخة آلية صالحة</string>
+    <string name="restore_choose_file">اختيار ملف نسخة يدوية</string>
+    <string name="restore_auto_unavailable">لم يُعثر على نسخة آلية قابلة للقراءة. اختر ملف نسخة بدلاً من ذلك.</string>
+    <string name="backup_restore_preview_title">معاينة قبل استرجاع البيانات</string>
+    <string name="backup_restore_preview">تحتوي على %1$d سجل مقطع و%2$d تصنيف (%3$d مقطع مصنف). ملفات قابلة للتشغيل الآن أو مسجلة داخل الأرشيف: %4$d. وسائط محلية غير متاحة: %5$d. سجلات روابط فقط: %6$d (لم يُتحقق من توفرها عبر الإنترنت). بايتات الوسائط المسجلة في الأرشيف: %7$d مقطع، بحجم %8$s. الاسترجاع لا يحذف الملفات الحالية؛ يعيد استخدام الملفات المطابقة، ولا يضيف سجلًا غير مطابق إلا إذا كان ملفه أو رابطه متاحًا. إعادة استرجاع الأرشيف نفسه محمية من تكرار سجلات المقاطع. لا يمكن إنشاء الوسائط المفقودة من نسخة تحفظ البيانات الوصفية فقط. لا يتضمن الأرشيف PIN أو البصمة أو كلمات مرور التصنيفات/الخزنة أو أذونات مجلد التخزين الخارجي.</string>
+    <string name="restore_metadata_only">استرجاع البيانات الوصفية فقط</string>
     <string name="backup_exported">حُفظت النسخة: %1$s</string>
+    <string name="backup_export_summary">حُفظ الملف %1$s: أُدرجت وسائط %2$d من %3$d مقطعًا؛ تعذّر الوصول إلى %4$d؛ حجم الفيديو %5$s. الأرشيف غير مشفّر.</string>
     <string name="backup_restored">استُعيد %1$d فيديو</string>
+    <string name="backup_restore_summary">اكتملت الاستعادة: أضيف %1$d، وطوبق %2$d سجل، وتصنيفات النسخة %3$d، وملفات محلية أمكن ربطها %4$d، وملفات محلية غير متاحة %5$d، وسجلات روابط فقط %6$d.</string>
     <string name="backup_restore_failed">فشلت الاستعادة — كلمة مرور خاطئة أو ملف تالف</string>
 
     <!-- Per-video actions -->
@@ -295,6 +309,8 @@
     <string name="action_share">مشاركة</string>
     <string name="rename">إعادة تسمية</string>
     <string name="more_options">المزيد</string>
+    <string name="move_video_up">نقل لأعلى في الترتيب اليدوي</string>
+    <string name="move_video_down">نقل لأسفل في الترتيب اليدوي</string>
     <string name="open_source">فتح من المصدر</string>
     <string name="favorite">إضافة إلى المفضلة</string>
     <string name="unfavorite">إزالة من المفضلة</string>

@@ -134,3 +134,10 @@ val MIGRATION_14_15 = object : Migration(14, 15) {
         db.execSQL("ALTER TABLE settings ADD COLUMN private_vault_password TEXT")
     }
 }
+
+/** Adds a nullable manual library order without rebuilding or deleting user tables. */
+val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE settings ADD COLUMN manual_order TEXT")
+    }
+}

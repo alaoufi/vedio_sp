@@ -13,6 +13,9 @@ interface SavedSearchDao {
     @Query("SELECT * FROM saved_searches ORDER BY name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<SavedSearchEntity>>
 
+    @Query("SELECT * FROM saved_searches ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getAllOnce(): List<SavedSearchEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: SavedSearchEntity): Long
 
