@@ -258,13 +258,40 @@ object RestorePlanner {
             if (v.folderId != null && v.folderId !in folderIds) v.copy(folderId = null) else v
         }
         val byPath = videos.filter { it.localPath.isNotBlank() }.associateBy { it.localPath }
+        val byNormPath = videos.filter { it.localPath.isNotBlank() }.groupBy { normalizePath(it.localPath) }
+            .filterValues { it.size == 1 }.mapValues { it.value.single() }
         val byLink = videos.filter { it.localPath.isBlank() && it.sourceUrl != null }.associateBy { it.sourceUrl!! }
         val same = HashMap<Long, Long>()
-        val kept = ArrayList<VideoEntity>()
+        val taken = HashSet<Long>()
+        // Backup clip id -> this device's path, when the same file is known here by another path.
+        val relinkTo = HashMap<Long, String>()
+        val unmatched = ArrayList<VideoEntity>()
         for (c in current) {
-            val match = if (c.localPath.isNotBlank()) byPath[c.localPath] else c.sourceUrl?.let { byLink[it] }
-            if (match != null) same[c.id] = match.id else kept += c
+            val exact = if (c.localPath.isNotBlank()) byPath[c.localPath] else c.sourceUrl?.let { byLink[it] }
+            val match = exact?.takeIf { it.id !in taken }
+                ?: c.localPath.takeIf { it.isNotBlank() }?.let { byNormPath[normalizePath(it)] }?.takeIf { it.id !in taken }
+            if (match != null) {
+                same[c.id] = match.id; taken += match.id
+                if (match.localPath != c.localPath) relinkTo[match.id] = c.localPath
+            } else unmatched += c
         }
+        // Last resort, so a restore never shows the same clip twice: the same file stored
+        // under a new name (e.g. re-imported after a data loss) has the exact same byte
+        // size. Only sizes that are unique on BOTH sides are trusted.
+        val kept = ArrayList<VideoEntity>()
+        val freeBySize = videos.filter { it.id !in taken && it.fileSize > 0 && it.localPath.isNotBlank() }
+            .groupBy { it.fileSize to it.mediaType }.filterValues { it.size == 1 }.mapValues { it.value.single() }
+        val curSizeCount = unmatched.filter { it.fileSize > 0 }.groupingBy { it.fileSize to it.mediaType }.eachCount()
+        for (c in unmatched) {
+            val key = c.fileSize to c.mediaType
+            val match = if (c.fileSize > 0 && c.localPath.isNotBlank() && curSizeCount[key] == 1) freeBySize[key] else null
+            if (match != null && match.id !in taken) {
+                same[c.id] = match.id; taken += match.id
+                relinkTo[match.id] = c.localPath
+            } else kept += c
+        }
+        val restored = if (relinkTo.isEmpty()) videos
+            else videos.map { v -> relinkTo[v.id]?.let { v.copy(localPath = it) } ?: v }
         val videoIds = videos.map { it.id }.toSet()
         val playlistIds = backup.playlists.map { it.id }.toSet()
         val refs = backup.playlistVideos.filter { it.videoId in videoIds && it.playlistId in playlistIds }
@@ -274,7 +301,7 @@ object RestorePlanner {
         val playlistNames = backup.playlists.map { norm(it.name) }.toSet()
         val searchNames = backup.savedSearches.map { norm(it.name) }.toSet()
         return Plan(
-            videos = videos,
+            videos = restored,
             keptFromCurrent = kept,
             backupVideoIdFor = same,
             playlistVideos = refs,
@@ -282,6 +309,20 @@ object RestorePlanner {
             extraPlaylists = currentPlaylists.filter { norm(it.name) !in playlistNames },
             extraSearches = currentSearches.filter { norm(it.name) !in searchNames }
         )
+    }
+
+    /**
+     * One spelling for the same file: URL-decoded, /data/data/<pkg> and /data/user/0/<pkg>
+     * unified, SAF document ids reduced to their "volume:relative/path", lower case.
+     */
+    internal fun normalizePath(path: String): String {
+        var p = runCatching { java.net.URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrDefault(path)
+        val doc = p.indexOf("/document/")
+        if (p.startsWith("content://") && doc >= 0) p = p.substring(doc + "/document/".length)
+        p = p.replace(Regex("^/data/data/"), "/data/user/0/")
+            .replace(Regex("^/storage/emulated/0/"), "primary:")
+            .replace(Regex("^/sdcard/"), "primary:")
+        return p.trim().lowercase()
     }
 
     /**

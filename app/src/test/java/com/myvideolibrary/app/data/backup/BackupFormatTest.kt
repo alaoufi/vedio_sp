@@ -213,4 +213,43 @@ class BackupFormatTest {
         assertTrue(del.all { it.startsWith("mvl_backup_") })
         assertTrue(del.containsAll(listOf("mvl_backup_1700000000010.mvlbak", "mvl_backup_1700000000020.mvlbak")))
     }
+
+    @Test
+    fun restore_sameFileUnderAnotherSpelling_isNotDuplicated() {
+        val b = full().copy(videos = listOf(
+            video(1, "content://com.android.externalstorage.documents/tree/primary%3Avedio_sp/document/primary%3Avedio_sp%2F%D8%B4%D9%8A%D9%84%D8%A9.mp4", cat = "شيلات"),
+            video(2, "/data/user/0/com.myvideolibrary.app.debug/files/videos/vid_2.mp4", cat = "زنجول")
+        ), folders = emptyList(), playlists = emptyList(), playlistVideos = emptyList())
+        val current = listOf(
+            video(70, "/storage/emulated/0/vedio_sp/شيلة.mp4"),
+            video(71, "/data/data/com.myvideolibrary.app.debug/files/videos/vid_2.mp4")
+        )
+        val plan = RestorePlanner.plan(b, current)
+        assertTrue(plan.keptFromCurrent.isEmpty())
+        assertEquals(2, plan.videos.size)
+        assertEquals(mapOf(70L to 1L, 71L to 2L), plan.backupVideoIdFor)
+        // Categories come back, and each clip points at the file this phone has now.
+        assertEquals("/storage/emulated/0/vedio_sp/شيلة.mp4", plan.videos.first { it.id == 1L }.localPath)
+        assertEquals("شيلات", plan.videos.first { it.id == 1L }.category)
+        assertEquals("/data/data/com.myvideolibrary.app.debug/files/videos/vid_2.mp4", plan.videos.first { it.id == 2L }.localPath)
+    }
+
+    @Test
+    fun restore_reimportedFileWithNewName_matchedByUniqueSize() {
+        val b = full().copy(videos = listOf(
+            video(1, "/x/vid_1.mp4", cat = "شيلات").copy(fileSize = 4_649_201),
+            video(2, "/x/vid_2.mp4", cat = "رياضة").copy(fileSize = 777),
+            video(3, "/x/vid_3.mp4").copy(fileSize = 777)
+        ), folders = emptyList(), playlists = emptyList(), playlistVideos = emptyList())
+        val current = listOf(
+            video(80, "/y/recovered_a.mp4").copy(fileSize = 4_649_201),
+            video(81, "/y/recovered_b.mp4").copy(fileSize = 777), // size not unique: not trusted
+            video(82, "/y/new_clip.mp4").copy(fileSize = 12345)
+        )
+        val plan = RestorePlanner.plan(b, current)
+        assertEquals(mapOf(80L to 1L), plan.backupVideoIdFor)
+        assertEquals("/y/recovered_a.mp4", plan.videos.first { it.id == 1L }.localPath)
+        assertEquals("شيلات", plan.videos.first { it.id == 1L }.category)
+        assertEquals(listOf(81L, 82L), plan.keptFromCurrent.map { it.id })
+    }
 }
