@@ -24,6 +24,11 @@ class StorageManager @Inject constructor(
         File(context.filesDir, name).apply { if (!exists()) mkdirs() }
 
     /** A unique destination file for a newly downloaded/imported video. */
+    /** Existing media folders only; read-only scans must not create missing folders. */
+    fun existingMediaDirs(): List<File> =
+        listOf(File(context.filesDir, "videos"), File(context.filesDir, "downloads"))
+            .filter { it.isDirectory }
+
     fun newVideoFile(extension: String): File {
         val safeExt = extension.trim('.').ifEmpty { "mp4" }
         return File(videosDir, "vid_${System.currentTimeMillis()}_${randomSuffix()}.$safeExt")

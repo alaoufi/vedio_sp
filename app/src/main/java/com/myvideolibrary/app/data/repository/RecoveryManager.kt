@@ -39,121 +39,125 @@ class RecoveryManager @Inject constructor(
 ) {
 
     data class Result(
+        /** New rows added for media files the library didn't know. */
         val recovered: Int,
-        val removedBroken: Int,
+        /** Existing clips whose broken path was re-attached to their file (all info kept). */
+        val relinked: Int,
+        /** Clips whose file is still missing — KEPT, never deleted. */
+        val stillMissing: Int,
         val alreadyPresent: Int,
         val filesScanned: Int,
         /** Total video rows in the database after this run — tells display-bug from loss. */
         val libraryCount: Int
     )
 
+    private data class Found(
+        val path: String, val name: String, val size: Long, val type: MediaType, val lastModified: Long
+    )
+
     /**
+     * Safe library repair, in this order:
+     * 1. RE-LINK: a clip whose file is missing gets its path re-attached to a file with
+     *    the same name and exact size (unique match only) — title, category, tags,
+     *    playlists, playback state etc. all kept.
+     * 2. IMPORT: media files that belong to no clip are added as new rows.
+     * Nothing is ever deleted: a clip whose file can't be found stays in the library
+     * (previously such rows were purged, losing their categories and info forever).
+     *
      * @param folderUri optional SAF tree the user just picked (e.g. their vedio_sp
      * folder). Falls back to the saved save-location. Both are scanned along with
      * the app's private folders.
      */
     suspend fun recoverFromStorage(folderUri: String? = null): Result = withContext(Dispatchers.IO) {
-        val removed = purgeBrokenEntries()
         val all = videoDao.getAllOnce()
-        val known = all
-            .mapNotNull { it.localPath.takeIf { p -> p.isNotBlank() } }
-            .toHashSet()
 
-        val importedSizes = HashSet<Long>()
-        var recovered = 0
-        var already = 0
-        var scanned = 0
-
-        suspend fun tryImport(localPath: String, name: String, size: Long, type: MediaType, lastModified: Long) {
-            scanned++
-            if (localPath in known) { already++; importedSizes.add(size); return }
-            if (size in importedSizes) return // same clip from the other copy — skip
-            val meta = if (type != MediaType.IMAGE) {
-                runCatching { thumbnailGenerator.readMetadata(localPath) }.getOrNull()
-            } else null
-            val thumb = when (type) {
-                MediaType.VIDEO -> runCatching { thumbnailGenerator.generateThumbnail(localPath) }.getOrNull()
-                MediaType.IMAGE -> localPath
-                else -> null
-            }
-            val entity = VideoEntity(
-                title = name.substringBeforeLast('.').ifBlank { name },
-                localPath = localPath,
-                source = VideoSource.LOCAL_IMPORT.id,
-                mediaType = type.id,
-                thumbnailPath = thumb,
-                fileSize = size,
-                duration = meta?.durationMs ?: 0L,
-                width = meta?.width ?: 0,
-                height = meta?.height ?: 0,
-                quality = meta?.qualityLabel,
-                createdDate = lastModified.takeIf { it > 0 } ?: System.currentTimeMillis(),
-                // Same fingerprint scheme as the downloader/importer (size_duration) so
-                // recovered clips take part in duplicate detection alongside downloads.
-                contentHash = "${size}_${meta?.durationMs ?: 0L}"
-            )
-            if (runCatching { videoDao.insert(entity) }.isSuccess) {
-                recovered++
-                importedSizes.add(size)
-            }
-        }
-
-        // 1) External folders first — their copies have readable names. Scan the
-        //    folder the user just picked and any saved save-location (deduped).
+        // ---- Collect every media file we can see ----
+        val found = ArrayList<Found>()
         val externalTrees = listOfNotNull(folderUri, settingsRepository.getSettings().storagePath)
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         for (treeUri in externalTrees) {
             runCatching {
                 DocumentFile.fromTreeUri(context, Uri.parse(treeUri))?.listFiles()?.forEach { doc ->
-                    val name = doc.name
-                    val type = name?.let(::mediaType)
-                    if (doc.isFile && type != null && doc.length() > 0) {
-                        tryImport(doc.uri.toString(), name, doc.length(), type, doc.lastModified())
+                    val name = doc.name ?: return@forEach
+                    val type = mediaType(name) ?: return@forEach
+                    if (doc.isFile && doc.length() > 0) {
+                        found += Found(doc.uri.toString(), name, doc.length(), type, doc.lastModified())
                     }
                 }
             }
         }
-
-        // 2) The app's private folders — skip interrupted downloads (.parts markers).
-        listOf(storageManager.videosDir, storageManager.downloadsDir)
+        storageManager.existingMediaDirs()
             .flatMap { dir -> dir.walkTopDown().filter { it.isFile } }
             .filter { it.length() > 0 && mediaType(it.name) != null && !isIncomplete(it) }
-            .forEach { file ->
-                mediaType(file.name)?.let { type ->
-                    tryImport(file.absolutePath, file.name, file.length(), type, file.lastModified())
-                }
+            .forEach { f -> found += Found(f.absolutePath, f.name, f.length(), mediaType(f.name)!!, f.lastModified()) }
+
+        // ---- 1) Re-link clips whose local file is missing ----
+        fun missing(v: VideoEntity): Boolean {
+            if (v.isLinkOnly || !v.localPath.startsWith("/")) return false
+            val f = File(v.localPath)
+            return !f.exists() || f.length() == 0L
+        }
+        val broken = all.filter(::missing)
+        val usedPaths = all.filterNot(::missing).map { it.localPath }.toSet()
+        val match = RecoveryPathMatcher.match(
+            records = broken.filter { it.fileSize > 0 }.map {
+                RecoveryPathMatcher.Record(it.id, File(it.localPath).name, it.fileSize)
+            },
+            candidates = found.map { RecoveryPathMatcher.Candidate(it.path, it.name, it.size) },
+            occupiedPaths = usedPaths.filter { it.startsWith("/") }.toSet()
+        )
+        var relinked = 0
+        val byId = broken.associateBy { it.id }
+        for ((id, path) in match.matches) {
+            val v = byId[id] ?: continue
+            if (runCatching { videoDao.update(v.copy(localPath = path)) }.isSuccess) relinked++
+        }
+
+        // ---- 2) Import files that belong to no clip ----
+        val known = HashSet<String>(usedPaths).apply { addAll(match.matches.values) }
+        val knownSizes = HashSet<Long>()
+        var recovered = 0
+        var already = 0
+        for (f in found) {
+            if (f.path in known) { already++; knownSizes.add(f.size); continue }
+            if (f.size in knownSizes) continue // same clip from the other copy — skip
+            val meta = if (f.type != MediaType.IMAGE) {
+                runCatching { thumbnailGenerator.readMetadata(f.path) }.getOrNull()
+            } else null
+            val thumb = when (f.type) {
+                MediaType.VIDEO -> runCatching { thumbnailGenerator.generateThumbnail(f.path) }.getOrNull()
+                MediaType.IMAGE -> f.path
+                else -> null
             }
+            val entity = VideoEntity(
+                title = f.name.substringBeforeLast('.').ifBlank { f.name },
+                localPath = f.path,
+                source = VideoSource.LOCAL_IMPORT.id,
+                mediaType = f.type.id,
+                thumbnailPath = thumb,
+                fileSize = f.size,
+                duration = meta?.durationMs ?: 0L,
+                width = meta?.width ?: 0,
+                height = meta?.height ?: 0,
+                quality = meta?.qualityLabel,
+                createdDate = f.lastModified.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                contentHash = "${f.size}_${meta?.durationMs ?: 0L}"
+            )
+            if (runCatching { videoDao.insert(entity) }.isSuccess) {
+                recovered++
+                knownSizes.add(f.size)
+                known.add(f.path)
+            }
+        }
 
         Result(
             recovered = recovered,
-            removedBroken = removed,
+            relinked = relinked,
+            stillMissing = broken.size - relinked,
             alreadyPresent = already,
-            filesScanned = scanned,
+            filesScanned = found.size,
             libraryCount = all.size + recovered
         )
-    }
-
-    /**
-     * Removes library rows that can only fail to play: a local file that is missing,
-     * empty, or an interrupted parallel download (has a ".parts" sidecar). Leaves
-     * link-only rows and non-file (content://) sources untouched, and deletes the
-     * junk files themselves.
-     */
-    private suspend fun purgeBrokenEntries(): Int {
-        val broken = videoDao.getAllOnce().filter { v ->
-            if (v.isLinkOnly) return@filter false
-            val path = v.localPath
-            if (!path.startsWith("/")) return@filter false // content:// etc. — leave alone
-            val file = File(path)
-            !file.exists() || file.length() == 0L || File(path + PARTS_SUFFIX).exists()
-        }
-        if (broken.isEmpty()) return 0
-        broken.forEach { v ->
-            runCatching { File(v.localPath).delete() }
-            runCatching { File(v.localPath + PARTS_SUFFIX).delete() }
-        }
-        videoDao.deleteByIds(broken.map { it.id })
-        return broken.size
     }
 
     /** True when a full-size file is really an interrupted parallel download. */

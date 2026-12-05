@@ -19,6 +19,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # versionCode = run number + 300. An outside build (1.0.249) was installed on
+      # the owner's phone; Android only installs a HIGHER versionCode over it, so every
+      # build from here on must be above 249. Monotonic, so updates keep working.
+      - name: Compute version
+        run: echo "APP_BUILD=$(( ${{ github.run_number }} + 300 ))" >> "$GITHUB_ENV"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -38,8 +44,8 @@ jobs:
       - name: Build debug APK
         run: >-
           ./gradlew testDebugUnitTest assembleDebug --stacktrace
-          -PversionCode=${{ github.run_number }}
-          -PversionName=1.0.${{ github.run_number }}
+          -PversionCode=${{ env.APP_BUILD }}
+          -PversionName=1.0.${{ env.APP_BUILD }}
 
       - name: Upload APK artifact
         if: success()
@@ -51,7 +57,7 @@ jobs:
 
       - name: Verify slideshow audio and playback on Android before release
         timeout-minutes: 15
-        run: bash scripts/test-slideshow-android.sh '${{ github.run_number }}'
+        run: bash scripts/test-slideshow-android.sh '${{ env.APP_BUILD }}'
 
       - name: Upload Android media test diagnostics
         if: always()
@@ -75,16 +81,16 @@ jobs:
       - name: Write version.json (authoritative version source for the updater)
         if: success()
         run: |
-          echo '{"version":"1.0.${{ github.run_number }}","build":${{ github.run_number }},"url":"https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb.apk"}' > version.json
+          echo '{"version":"1.0.${{ env.APP_BUILD }}","build":${{ env.APP_BUILD }},"url":"https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb.apk"}' > version.json
 
       - name: Publish APK to a Release (direct link)
         if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: My Video Library — v1.0.${{ github.run_number }}
+          name: My Video Library — v1.0.${{ env.APP_BUILD }}
           body: |
-            Version 1.0.${{ github.run_number }} (debug), rebuilt automatically on each push.
+            Version 1.0.${{ env.APP_BUILD }} (debug), rebuilt automatically on each push.
             Direct link: https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb.apk
           files: |
             app/build/outputs/apk/debug/*.apk

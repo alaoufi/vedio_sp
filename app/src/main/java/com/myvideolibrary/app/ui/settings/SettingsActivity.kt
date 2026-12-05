@@ -1,5 +1,6 @@
 package com.myvideolibrary.app.ui.settings
 
+import kotlinx.coroutines.withContext
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
@@ -35,6 +36,52 @@ class SettingsActivity : AppCompatActivity() {
 
     private val restoreFlow: RestoreFlow by lazy {
         RestoreFlow(this, backupManager, autoBackupManager) { restorePicker.launch(arrayOf("*/*")) }
+    }
+
+    /** Where to save a FULL backup (data + videos) — a file the user picks. */
+    private val fullBackupPicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> uri?.let { runFullBackup(it) } }
+
+    /** Quick (data + settings) or full (also the video files) backup. */
+    private fun showBackupChoice() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.backup)
+            .setItems(arrayOf(getString(R.string.backup_quick), getString(R.string.backup_full))) { _, which ->
+                if (which == 0) viewModel.export()
+                else {
+                    val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.US)
+                        .format(java.util.Date())
+                    runCatching { fullBackupPicker.launch("mvl_full_$stamp.mvlbak") }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun runFullBackup(uri: Uri) {
+        val progress = AlertDialog.Builder(this)
+            .setMessage(R.string.backup_full_running)
+            .setCancelable(false)
+            .show()
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri, "w")?.use { backupManager.writeFullArchive(it) }
+                        ?: error("Cannot open the chosen file")
+                }
+            }
+            progress.dismiss()
+            AlertDialog.Builder(this@SettingsActivity)
+                .setTitle(R.string.backup)
+                .setMessage(result.fold(
+                    { s -> getString(R.string.backup_full_done, s.archivedVideos, s.videos, s.missingVideos,
+                        com.myvideolibrary.app.util.Formatters.fileSize(s.mediaBytes)) },
+                    { e -> getString(R.string.backup_full_failed, e.message ?: e.javaClass.simpleName) }
+                ))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
     }
 
     private val restorePicker = registerForActivityResult(
@@ -154,7 +201,7 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.saveLocationRow.setOnClickListener { showSaveLocationDialog() }
         binding.clearCacheRow.setOnClickListener { viewModel.clearCache() }
-        binding.backupRow.setOnClickListener { viewModel.export() }
+        binding.backupRow.setOnClickListener { showBackupChoice() }
         binding.restoreRow.setOnClickListener { restoreFlow.start() }
         binding.autoBackupRow.setOnClickListener { showAutoBackupDialog() }
         binding.recoverRow.setOnClickListener { confirmRecoverFromStorage() }
@@ -184,7 +231,7 @@ class SettingsActivity : AppCompatActivity() {
             } else {
                 getString(
                     R.string.recover_storage_summary,
-                    result.recovered, result.removedBroken, result.filesScanned,
+                    result.recovered, result.relinked, result.stillMissing, result.filesScanned,
                     result.alreadyPresent, result.libraryCount
                 )
             }

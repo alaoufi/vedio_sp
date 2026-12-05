@@ -37,7 +37,13 @@ data class BackupData(
     val appLocales: String? = null,
     /** "manual", "auto" or "safety" — informational. */
     val kind: String? = null,
-    val appVersion: String? = null
+    val appVersion: String? = null,
+    /**
+     * Media carried INSIDE a full archive (ZIP), keyed "video:<id>" / "thumbnail:<id>".
+     * Empty for data-only backups. Same layout as the archives made by build 1.0.249,
+     * so those archives restore here too.
+     */
+    val mediaFiles: Map<String, MediaRef> = emptyMap()
 ) {
     companion object {
         const val CURRENT_VERSION = 2
@@ -50,6 +56,15 @@ data class BackupData(
  */
 data class PrefValue(val t: String, val v: String? = null, val set: List<String>? = null)
 
+/** One media file stored in a full archive at [entryName] (e.g. "media/<sha256>"). */
+data class MediaRef(
+    val entryName: String,
+    val size: Long,
+    val sha256: String,
+    val originalName: String,
+    val kind: String
+)
+
 /** Short, human-meaningful summary of a backup, shown before restoring. */
 data class BackupSummary(
     val exportedAt: Long,
@@ -60,7 +75,9 @@ data class BackupSummary(
     val playlists: Int,
     val savedSearches: Int,
     val hasSettings: Boolean,
-    val hasAppPrefs: Boolean
+    val hasAppPrefs: Boolean,
+    /** Videos whose media is inside the archive (full backups). */
+    val archivedVideos: Int = 0
 )
 
 /**
@@ -112,7 +129,23 @@ object BackupFormat {
         }
         root.get("prefs")?.takeIf { it.isJsonObject }?.let { fixed.add("prefs", it) }
         listOf("appLocales", "kind", "appVersion").forEach { k -> root.get(k)?.let { fixed.add(k, it) } }
+        root.get("mediaFiles")?.takeIf { it.isJsonObject }?.let { fixed.add("mediaFiles", it) }
         if (!fixed.has("prefs")) fixed.add("prefs", JsonObject())
+        // Archives from build 1.0.249 keep two app preferences as their own fields.
+        val prefs = fixed.getAsJsonObject("prefs")
+        root.get("audioBoostLevel")?.takeIf { it.isJsonPrimitive }?.asString?.let { level ->
+            if (!prefs.has("audio_boost")) {
+                prefs.add("audio_boost", gson.toJsonTree(mapOf("level" to PrefValue("s", level))))
+            }
+        }
+        root.get("hideBoxes")?.takeIf { it.isJsonObject }?.asJsonObject?.let { boxes ->
+            if (!prefs.has("hidebox") && boxes.size() > 0) {
+                val m = boxes.entrySet().filter { it.value.isJsonPrimitive }
+                    .associate { "v${it.key}" to PrefValue("s", it.value.asString) }
+                prefs.add("hidebox", gson.toJsonTree(m))
+            }
+        }
+        if (!fixed.has("mediaFiles")) fixed.add("mediaFiles", JsonObject())
         return gson.fromJson(fixed, BackupData::class.java)
     }
 
@@ -138,7 +171,8 @@ object BackupFormat {
         playlists = data.playlists.size,
         savedSearches = data.savedSearches.size,
         hasSettings = data.settings != null,
-        hasAppPrefs = data.prefs.isNotEmpty()
+        hasAppPrefs = data.prefs.isNotEmpty(),
+        archivedVideos = data.mediaFiles.keys.count { it.startsWith("video:") }
     )
 
     // ---- SharedPreferences <-> typed map ----

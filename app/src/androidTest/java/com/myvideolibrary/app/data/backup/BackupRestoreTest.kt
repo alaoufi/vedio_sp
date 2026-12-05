@@ -157,6 +157,58 @@ class BackupRestoreTest {
         assertPlays(File(clip.localPath))
     }
 
+    @Test fun fullArchive_bringsBackTheVideoFile_onANewPhone(): Unit = runBlocking {
+        db.videoDao().insertAll(listOf(video(1, media.absolutePath, "Cats")))
+        val original = media.readBytes()
+        val archive = File(ctx.cacheDir, "full_test.mvlbak")
+        val s = archive.outputStream().use { backup.writeFullArchive(it) }
+        assertEquals(1, s.archivedVideos)
+
+        // "New phone": the media file and the library are gone.
+        media.delete()
+        db.videoDao().deleteAll()
+
+        val r = backup.restore(Uri.fromFile(archive))
+        assertEquals(0, r.missingFiles)
+        val clip = db.videoDao().getAllOnce().single()
+        assertEquals("Cats", clip.category)
+        val restoredFile = File(clip.localPath)
+        assertTrue(restoredFile.exists())
+        assertTrue(original.contentEquals(restoredFile.readBytes()))
+        assertPlays(restoredFile)
+        restoredFile.delete(); archive.delete()
+    }
+
+    @Test fun archiveFromBuild249_restores_andKeepsThisPhonesCategoryPasswords(): Unit = runBlocking {
+        db.settingsDao().insert(SettingsEntity(categoryPasswords = "Cats\tabc\tvisible", theme = "light"))
+        // Exactly the layout build 1.0.249 wrote: ZIP, metadata.json first, extra fields,
+        // passwords left out of the settings.
+        val meta = """{"version":4,"archiveId":"x","exportedAt":1764900000000,
+            "videos":[{"id":7,"title":"From 249","localPath":"${media.absolutePath}","source":"tiktok",
+              "mediaType":"video","category":"Dogs","createdDate":5,"isFavorite":true}],
+            "folders":[],"settings":{"id":1,"theme":"dark","sortOrder":"title_asc","hiddenCategories":"Dogs"},
+            "downloads":[],"playlists":[],"playlistVideos":[],"savedSearches":[],
+            "audioBoostLevel":"low","hideBoxes":{"7":"0.1,0.1,0.5,0.2"},"mediaFiles":{}}"""
+        val archive = File(ctx.cacheDir, "from249.mvlbak")
+        java.util.zip.ZipOutputStream(archive.outputStream()).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("metadata.json")); z.write(meta.toByteArray()); z.closeEntry()
+        }
+        val summary = backup.readSummary(Uri.fromFile(archive))
+        assertEquals(1, summary.videos)
+
+        backup.restore(Uri.fromFile(archive))
+        val v = db.videoDao().getAllOnce().single()
+        assertEquals("From 249", v.title)
+        assertEquals("Dogs", v.category)
+        val st = db.settingsDao().get()!!
+        assertEquals("dark", st.theme)
+        assertEquals("Dogs", st.hiddenCategories)
+        assertEquals("Cats\tabc\tvisible", st.categoryPasswords) // not erased
+        assertEquals("low", prefs("audio_boost").getString("level", null))
+        assertEquals("0.1,0.1,0.5,0.2", prefs("hidebox").getString("v7", null))
+        archive.delete()
+    }
+
     private fun prefs(name: String) = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     /** Prepares the file in ExoPlayer and checks playback actually advances. */

@@ -135,19 +135,94 @@ val MIGRATION_14_15 = object : Migration(14, 15) {
     }
 }
 
-/** Adds the user-defined custom order column, seeded from the added-date. */
-val MIGRATION_15_16 = object : Migration(15, 16) {
-    override fun migrate(db: SupportSQLiteDatabase) {
+/**
+ * ---- Unifying the two schema lines (v16 → v18) ----
+ *
+ * Two builds of this app diverged at schema 15:
+ *  - the main line:     16 = videos.sort_index (custom order), 17 = settings.social_open_in_browser
+ *  - an outside build:  16 = settings.manual_order (comma-separated manual order, sort "manual")
+ * Both report "version 16", so a numbered migration can't know which one it is
+ * looking at. Every step below therefore INSPECTS the real columns and only adds
+ * what is missing — never drops or rewrites user data — so a database from either
+ * line ends up on the same v18 schema with everything kept. A manual order made in
+ * the outside build is converted into the main line's custom order (sort_index).
+ */
+internal fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean =
+    db.query("PRAGMA table_info(`$table`)").use { c ->
+        val nameIdx = c.getColumnIndex("name")
+        while (c.moveToNext()) if (c.getString(nameIdx).equals(column, ignoreCase = true)) return true
+        false
+    }
+
+/** Adds videos.sort_index if missing, seeded so the visible order is preserved. */
+internal fun ensureSortIndex(db: SupportSQLiteDatabase) {
+    if (!hasColumn(db, "videos", "sort_index")) {
         db.execSQL("ALTER TABLE videos ADD COLUMN sort_index INTEGER NOT NULL DEFAULT 0")
         // Seed so custom order starts as newest-first until the user rearranges.
         db.execSQL("UPDATE videos SET sort_index = created_date")
-        db.execSQL("CREATE INDEX IF NOT EXISTS index_videos_sort_index ON videos (sort_index)")
+        applyManualOrder(db)
+    }
+    db.execSQL("CREATE INDEX IF NOT EXISTS index_videos_sort_index ON videos (sort_index)")
+}
+
+/**
+ * Converts the outside build's settings.manual_order ("12,7,30…", first = top) into
+ * sort_index values above every created_date, so those clips keep their exact order
+ * at the top and the rest follow newest-first — the same rule that build used.
+ * A sort order of "manual" becomes the main line's "custom".
+ */
+internal fun applyManualOrder(db: SupportSQLiteDatabase) {
+    if (!hasColumn(db, "settings", "manual_order")) return
+    val raw = db.query("SELECT manual_order FROM settings WHERE id = 1").use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+    } ?: return
+    val ids = raw.split(',').mapNotNull { it.trim().toLongOrNull() }.filter { it > 0 }.distinct()
+    if (ids.isNotEmpty()) {
+        val base = db.query("SELECT COALESCE(MAX(created_date), 0) FROM videos").use { c ->
+            if (c.moveToFirst()) c.getLong(0) else 0L
+        } + 1
+        ids.forEachIndexed { i, id ->
+            db.execSQL("UPDATE videos SET sort_index = ? WHERE id = ?", arrayOf<Any>(base + (ids.size - i), id))
+        }
+    }
+    db.execSQL("UPDATE settings SET sort_order = 'custom' WHERE sort_order = 'manual'")
+}
+
+internal fun ensureSocialOpenInBrowser(db: SupportSQLiteDatabase) {
+    if (!hasColumn(db, "settings", "social_open_in_browser")) {
+        db.execSQL("ALTER TABLE settings ADD COLUMN social_open_in_browser INTEGER NOT NULL DEFAULT 1")
     }
 }
 
-/** Adds the "open Instagram/Snapchat in the in-app browser" preference (default on). */
+internal fun ensureManualOrderColumn(db: SupportSQLiteDatabase) {
+    if (!hasColumn(db, "settings", "manual_order")) {
+        db.execSQL("ALTER TABLE settings ADD COLUMN manual_order TEXT")
+    }
+}
+
+/** 15 → 16 (either line's 16): the custom order column. */
+val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        ensureSortIndex(db)
+    }
+}
+
+/**
+ * 16 → 17. A "16" may be the main line's (has sort_index) or the outside build's
+ * (has manual_order instead) — bring either to the main line's 17.
+ */
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE settings ADD COLUMN social_open_in_browser INTEGER NOT NULL DEFAULT 1")
+        ensureSortIndex(db)
+        ensureSocialOpenInBrowser(db)
+    }
+}
+
+/** 17 → 18: the unified schema also keeps settings.manual_order (no data dropped). */
+val MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        ensureSortIndex(db)
+        ensureSocialOpenInBrowser(db)
+        ensureManualOrderColumn(db)
     }
 }

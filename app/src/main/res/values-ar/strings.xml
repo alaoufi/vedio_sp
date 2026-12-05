@@ -303,14 +303,14 @@
     <string name="backup_reminder_enable">فعّل الحماية الآن</string>
     <string name="backup_reminder_never">لا تُذكّرني</string>
     <string name="recover_storage">استرجاع المقاطع من التخزين</string>
-    <string name="recover_storage_desc">إعادة بناء المكتبة من ملفات الفيديو الموجودة على الجهاز</string>
+    <string name="recover_storage_desc">يعيد ربط المقاطع بملفاتها ويضيف الملفات غير الموجودة في المكتبة — دون حذف أي شيء</string>
     <string name="recover_storage_confirm">يعيد إضافة ملفات الفيديو غير الموجودة في مكتبتك. اختر المجلد الذي حُفظت فيه مقاطعك (مثل مجلد vedio_sp) لترجع بأسمائها وأغلفتها، أو افحص تخزين التطبيق فقط.</string>
     <string name="recover_storage_run">استرجاع</string>
     <string name="recover_storage_pick_folder">اختر مجلد المقاطع</string>
     <string name="recover_storage_app_only">افحص تخزين التطبيق</string>
     <string name="recover_storage_running">جارٍ فحص التخزين…</string>
     <string name="recover_storage_done">تم استرجاع %1$d مقطعًا. اسحب للأسفل لتحديث المكتبة.</string>
-    <string name="recover_storage_summary">استُرجع %1$d؛ أُزيل %2$d؛ فُحص %3$d؛ موجود مسبقًا %4$d؛ في المكتبة %5$d. اسحب للأسفل.</string>
+    <string name="recover_storage_summary">أُضيف %1$d؛ أُعيد ربط %2$d (بكل معلوماته)؛ ما زال ملفه مفقودًا %3$d (بقي ولم يُحذف)؛ فُحص %4$d؛ موجود مسبقًا %5$d؛ في المكتبة %6$d. اسحب للأسفل.</string>
     <string name="recover_storage_nothing">لا شيء للاسترجاع — كل ملف على القرص موجود في مكتبتك.</string>
     <string name="recover_storage_no_files">لم يُعثر على ملفات وسائط في تخزين التطبيق.</string>
     <string name="recover_storage_failed">فشل الاسترجاع.</string>
@@ -634,4 +634,14 @@
     <string name="update_install_failed">لم يُثبَّت التحديث (أُلغي أو رفضه النظام). اضغط «إعادة المحاولة»، أو نزّله عبر المتصفح.</string>
     <string name="update_bad_file">ملف التحديث المنزَّل ناقص أو غير صالح. اضغط «إعادة المحاولة» لتنزيله من جديد.</string>
     <string name="update_not_newer">الملف المنزَّل (إصدار %1$s) ليس أحدث من التطبيق الحالي. انتظر دقيقة ثم أعد المحاولة.</string>
+    <string name="playback_error_detail">تعذّر تشغيل الفيديو (رمز الخطأ: %1$s)</string>
+    <string name="backup_quick">نسخة سريعة (البيانات والإعدادات)</string>
+    <string name="backup_full">نسخة كاملة مع الفيديوهات… (اختر مكان الحفظ)</string>
+    <string name="backup_full_running">جارٍ حفظ النسخة الكاملة مع الفيديوهات… قد يستغرق وقتًا.</string>
+    <string name="backup_full_done">حُفظت النسخة الكاملة: %1$d من %2$d مقطعًا مع ملفات الفيديو (%4$s). ملفات مفقودة: %3$d.</string>
+    <string name="backup_full_failed">فشلت النسخة الكاملة: %1$s</string>
+    <string name="restore_password_title">نسخة محمية</string>
+    <string name="restore_password_message">هذه نسخة قديمة أُنشئت بكلمة مرور. أدخلها للاسترجاع.</string>
+    <string name="restore_password_wrong">كلمة المرور لم تفتح النسخة. حاول مرة أخرى.</string>
+    <string name="restore_contents_media">تحتوي ملفات الفيديو لـ %1$d مقطعًا (المفقود منها يُسترجع من النسخة).</string>
 </resources>

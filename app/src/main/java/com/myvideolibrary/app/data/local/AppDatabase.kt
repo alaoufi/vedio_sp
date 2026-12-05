@@ -26,7 +26,7 @@ import com.myvideolibrary.app.data.local.entity.VideoEntity
         PlaylistVideoEntity::class,
         SavedSearchEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {

@@ -77,7 +77,12 @@ class DatabaseKeyManager @Inject constructor(
             return recovered
         }
 
-        // 3) Genuine first run (or both stores unrecoverable): create a fresh key.
+        // 3) Create a key only on a genuine first run. Replacing a lost key while
+        //    the encrypted database exists would make all existing data unreadable.
+        check(!context.getDatabasePath(AppDatabase.DATABASE_NAME).exists()) {
+            "Database key unavailable while an existing library database is present; " +
+                "preserving the database instead of generating a replacement key."
+        }
         val fresh = ByteArray(KEY_SIZE_BYTES).also { SecureRandom().nextBytes(it) }
         runCatching { prefs.edit().putString(KEY_PASSPHRASE, bytesToHex(fresh)).apply() }
         runCatching { writeBackup(fresh) }

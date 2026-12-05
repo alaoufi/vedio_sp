@@ -20,6 +20,9 @@ import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** An encrypted backup that none of the known passwords opens — ask the user. */
+class BackupPasswordRequiredException : IllegalArgumentException("This backup is protected by a password")
+
 /** Outcome of a restore, shown to the user. */
 data class RestoreResult(
     val summary: BackupSummary,
@@ -135,18 +138,188 @@ class BackupManager @Inject constructor(
         storageManager.backupsDir.listFiles()?.filter { it.isFile && it.name.endsWith(BackupNaming.EXT) }
             ?: emptyList()
 
-    /** Decrypts [uri] and describes it (date, counts) without changing anything. */
-    suspend fun readSummary(uri: Uri, password: String = DEFAULT_PASSWORD): BackupSummary =
+    /** Reads [uri] and describes it (date, counts) without changing anything. */
+    suspend fun readSummary(uri: Uri, password: String? = null): BackupSummary =
         withContext(Dispatchers.IO) { BackupFormat.summarize(read(uri, password)) }
 
-    private fun read(uri: Uri, password: String): BackupData {
-        val encrypted = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalArgumentException("Cannot read backup file")
-        // Password-free backups use the built-in passphrase; if that doesn't decrypt
-        // (e.g. an older file made with a custom password), fall back to the one given.
-        val json = runCatching { decrypt(encrypted, DEFAULT_PASSWORD) }
-            .getOrElse { decrypt(encrypted, password) }
-        return BackupFormat.fromJson(gson, String(json, Charsets.UTF_8))
+    /**
+     * Reads every backup format this app has ever written:
+     * - a full ZIP archive (metadata.json first + media/…) — this app's "with videos"
+     *   backup and the archives made by build 1.0.249;
+     * - "MVLPLN01" + JSON (password-free, build 1.0.249);
+     * - "MVLBAK01" encrypted — built-in key, then [password], then a password an older
+     *   version remembered for automatic backups. Throws [BackupPasswordRequiredException]
+     *   when none opens it, so the screen can ask for it;
+     * - bare JSON.
+     */
+    private fun read(uri: Uri, password: String?): BackupData {
+        context.contentResolver.openInputStream(uri)?.use { raw ->
+            val input = java.io.BufferedInputStream(raw)
+            input.mark(8)
+            val first = input.read(); val second = input.read()
+            input.reset()
+            if (first == 'P'.code && second == 'K'.code) {
+                java.util.zip.ZipInputStream(input).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null && entry.name != MANIFEST_ENTRY) entry = zip.nextEntry
+                    entry ?: throw IllegalArgumentException("Backup archive has no $MANIFEST_ENTRY")
+                    return BackupFormat.fromJson(gson, String(zip.readBytes(), Charsets.UTF_8))
+                }
+            }
+            val bytes = input.readBytes()
+            val json: ByteArray = when {
+                bytes.startsWith(PLAIN_MAGIC) -> bytes.copyOfRange(PLAIN_MAGIC.size, bytes.size)
+                bytes.startsWith(MAGIC) -> {
+                    val candidates = listOfNotNull(DEFAULT_PASSWORD, password, legacyAutoBackupPassword())
+                        .distinct()
+                    candidates.firstNotNullOfOrNull { pw -> runCatching { decrypt(bytes, pw) }.getOrNull() }
+                        ?: throw BackupPasswordRequiredException()
+                }
+                bytes.firstOrNull { !it.toInt().toChar().isWhitespace() } == '{'.code.toByte() -> bytes
+                else -> throw IllegalArgumentException("Unsupported backup format")
+            }
+            return BackupFormat.fromJson(gson, String(json, Charsets.UTF_8))
+        } ?: throw IllegalArgumentException("Cannot read backup file")
+    }
+
+    /** The password an older version stored for its encrypted automatic backups, if any. */
+    private fun legacyAutoBackupPassword(): String? = runCatching {
+        val master = androidx.security.crypto.MasterKey.Builder(context)
+            .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM).build()
+        androidx.security.crypto.EncryptedSharedPreferences.create(
+            context, "mvl_backup_secure", master,
+            androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        ).getString("password", null)
+    }.getOrNull()
+
+    private fun ByteArray.startsWith(prefix: ByteArray) =
+        size >= prefix.size && copyOfRange(0, prefix.size).contentEquals(prefix)
+
+    // ---- Full archive (data + the media files themselves) ----
+
+    /** What a full archive contains. */
+    data class ArchiveSummary(val videos: Int, val archivedVideos: Int, val missingVideos: Int, val mediaBytes: Long)
+
+    /**
+     * Streams a FULL backup — everything in a data backup plus the video files and
+     * covers — as a ZIP into [output] (a file the user picked, so size isn't limited
+     * by app storage). Restoring it on a new phone brings the clips back too.
+     */
+    suspend fun writeFullArchive(output: java.io.OutputStream): ArchiveSummary = withContext(Dispatchers.IO) {
+        val base = snapshot(BackupNaming.Kind.MANUAL)
+        val refs = LinkedHashMap<String, MediaRef>()
+        val sourceByHash = LinkedHashMap<String, String>()
+        var missing = 0
+        fun add(key: String, path: String?, kind: String, countMissing: Boolean) {
+            val p = path?.takeIf { it.isNotBlank() && !it.startsWith("http") }
+            val hashed = p?.let { runCatching { hashSource(it) }.getOrNull() }
+            if (hashed == null) { if (countMissing) missing++; return }
+            val (size, sha) = hashed
+            refs[key] = MediaRef("media/$sha", size, sha, p.substringAfterLast('/'), kind)
+            sourceByHash.putIfAbsent(sha, p)
+        }
+        base.videos.forEach { v ->
+            if (!v.isLinkOnly) add("video:${v.id}", v.localPath, "video", countMissing = true)
+            add("thumbnail:${v.id}", v.thumbnailPath, "thumbnail", countMissing = false)
+        }
+        val data = base.copy(mediaFiles = refs)
+        java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(output)).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry(MANIFEST_ENTRY))
+            zip.write(BackupFormat.toJson(gson, data).toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            for ((sha, path) in sourceByHash) {
+                zip.putNextEntry(java.util.zip.ZipEntry("media/$sha"))
+                openSource(path).use { it.copyTo(zip, 256 * 1024) }
+                zip.closeEntry()
+            }
+        }
+        ArchiveSummary(
+            videos = base.videos.size,
+            archivedVideos = refs.keys.count { it.startsWith("video:") },
+            missingVideos = missing,
+            mediaBytes = refs.values.filter { it.kind == "video" }.distinctBy { it.sha256 }.sumOf { it.size }
+        )
+    }
+
+    private fun openSource(path: String): java.io.InputStream =
+        if (path.startsWith("content://")) {
+            context.contentResolver.openInputStream(Uri.parse(path)) ?: error("Cannot open $path")
+        } else File(path.removePrefix("file://")).inputStream()
+
+    private fun hashSource(path: String): Pair<Long, String> {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        var size = 0L
+        openSource(path).use { input ->
+            val buf = ByteArray(256 * 1024)
+            while (true) {
+                val n = input.read(buf); if (n < 0) break
+                md.update(buf, 0, n); size += n
+            }
+        }
+        require(size > 0) { "empty" }
+        return size to md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Pulls the media files the restored clips need out of a full archive: only for
+     * clips whose file is NOT already on this device. Each file is checked (size +
+     * SHA-256) and written under a fresh app-owned name; archive paths are never used
+     * as file paths. On any failure every file written here is deleted and the
+     * restore stops before the database is touched.
+     * @return backup video/cover path → new local path.
+     */
+    private fun extractMedia(uri: Uri, data: BackupData): Map<String, String> {
+        if (data.mediaFiles.isEmpty()) return emptyMap()
+        // entryName → keys needing it
+        val wanted = HashMap<String, MutableList<Pair<String, MediaRef>>>()
+        for (v in data.videos) {
+            if (!v.isLinkOnly && v.localPath.isNotBlank() && !mediaExists(v.localPath)) {
+                data.mediaFiles["video:${v.id}"]?.let { wanted.getOrPut(it.entryName) { ArrayList() } += v.localPath to it }
+            }
+            val thumb = v.thumbnailPath
+            if (thumb != null && thumb.startsWith("/") && !File(thumb).exists()) {
+                data.mediaFiles["thumbnail:${v.id}"]?.let { wanted.getOrPut(it.entryName) { ArrayList() } += thumb to it }
+            }
+        }
+        if (wanted.isEmpty()) return emptyMap()
+        val written = ArrayList<File>()
+        val result = HashMap<String, String>()
+        try {
+            context.contentResolver.openInputStream(uri)?.use { raw ->
+                java.util.zip.ZipInputStream(java.io.BufferedInputStream(raw)).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val users = wanted[entry.name]
+                        if (users != null) {
+                            val ref = users.first().second
+                            val ext = ref.originalName.substringAfterLast('.', "").take(5).lowercase()
+                                .takeIf { it.matches(Regex("[a-z0-9]+")) } ?: if (ref.kind == "video") "mp4" else "jpg"
+                            val dir = if (ref.kind == "thumbnail") storageManager.thumbnailsDir else storageManager.videosDir
+                            val out = File(dir, "restored_${ref.sha256.take(16)}_${System.nanoTime()}.$ext")
+                            written += out
+                            val md = java.security.MessageDigest.getInstance("SHA-256")
+                            var size = 0L
+                            out.outputStream().use { o ->
+                                val buf = ByteArray(256 * 1024)
+                                while (true) {
+                                    val n = zip.read(buf); if (n < 0) break
+                                    o.write(buf, 0, n); md.update(buf, 0, n); size += n
+                                }
+                            }
+                            val sha = md.digest().joinToString("") { "%02x".format(it) }
+                            check(size == ref.size && sha == ref.sha256) { "Damaged media in backup: ${ref.originalName}" }
+                            users.forEach { (oldPath, _) -> result[oldPath] = out.absolutePath }
+                        }
+                        entry = zip.nextEntry
+                    }
+                }
+            } ?: error("Cannot read backup file")
+        } catch (t: Throwable) {
+            written.forEach { runCatching { it.delete() } }
+            throw t
+        }
+        return result
     }
 
     /**
@@ -157,7 +330,7 @@ class BackupManager @Inject constructor(
      */
     suspend fun restore(
         uri: Uri,
-        password: String = DEFAULT_PASSWORD,
+        password: String? = null,
         makeSafetyBackup: Boolean = true,
         applyLocaleNow: Boolean = false
     ): RestoreResult = withContext(Dispatchers.IO) {
@@ -176,7 +349,16 @@ class BackupManager @Inject constructor(
         val currentRefs = database.playlistDao().getAllRefsOnce()
         val currentSearches = database.savedSearchDao().getAllOnce()
         val currentSettings = database.settingsDao().get()
-        val plan = RestorePlanner.plan(data, current, currentFolders, currentPlaylists, currentSearches)
+        val rawPlan = RestorePlanner.plan(data, current, currentFolders, currentPlaylists, currentSearches)
+
+        // Media inside a full archive for clips whose file isn't on this device.
+        val extracted = extractMedia(uri, data)
+        val plan = if (extracted.isEmpty()) rawPlan else rawPlan.copy(videos = rawPlan.videos.map { v ->
+            v.copy(
+                localPath = extracted[v.localPath] ?: v.localPath,
+                thumbnailPath = v.thumbnailPath?.let { extracted[it] ?: it }
+            )
+        })
 
         // 2) Replace + merge atomically.
         database.withTransaction {
@@ -222,7 +404,16 @@ class BackupManager @Inject constructor(
                 // keep this device's choice unless the backup's folder is usable here.
                 val path = restored.storagePath?.takeIf(::hasFolderPermission)
                     ?: currentSettings?.storagePath
-                val row = restored.copy(id = SettingsEntity.SINGLETON_ID, storagePath = path)
+                // A backup that left security secrets out (e.g. archives from build
+                // 1.0.249 omit category passwords) must not erase the ones on this phone.
+                val row = restored.copy(
+                    id = SettingsEntity.SINGLETON_ID,
+                    storagePath = path,
+                    categoryPasswords = restored.categoryPasswords ?: currentSettings?.categoryPasswords,
+                    manageCategoriesPassword = restored.manageCategoriesPassword
+                        ?: currentSettings?.manageCategoriesPassword,
+                    privateVaultPassword = restored.privateVaultPassword ?: currentSettings?.privateVaultPassword
+                )
                 database.settingsDao().insert(row)
                 database.settingsDao().update(row)
             }
@@ -337,6 +528,9 @@ class BackupManager @Inject constructor(
         private const val KEEP_MANUAL_LOCAL = 10
         private const val KEEP_SAFETY = 3
         private const val KEEP_UPDATE = 2
+
+        private const val MANIFEST_ENTRY = "metadata.json"
+        private val PLAIN_MAGIC = "MVLPLN01".toByteArray(Charsets.US_ASCII)
 
         private val MAGIC = "MVLBAK01".toByteArray(Charsets.US_ASCII)
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

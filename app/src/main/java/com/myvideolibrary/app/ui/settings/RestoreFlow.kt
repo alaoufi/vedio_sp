@@ -81,9 +81,14 @@ class RestoreFlow(
     }
 
     /** Reads the backup, then asks for confirmation showing its date and contents. */
-    fun confirm(uri: Uri) {
+    fun confirm(uri: Uri, password: String? = null) {
         activity.lifecycleScope.launch {
-            val summary = runCatching { backupManager.readSummary(uri) }.getOrNull()
+            val read = runCatching { backupManager.readSummary(uri, password) }
+            if (read.exceptionOrNull() is com.myvideolibrary.app.data.backup.BackupPasswordRequiredException) {
+                askPassword(uri, wrong = password != null)
+                return@launch
+            }
+            val summary = read.getOrNull()
             if (summary == null) {
                 AlertDialog.Builder(activity)
                     .setTitle(R.string.restore_title)
@@ -95,19 +100,36 @@ class RestoreFlow(
             AlertDialog.Builder(activity)
                 .setTitle(activity.getString(R.string.restore_confirm_title, formatDate(summary.exportedAt)))
                 .setMessage(describe(summary) + "\n\n" + activity.getString(R.string.restore_confirm_note))
-                .setPositiveButton(R.string.restore) { _, _ -> run(uri) }
+                .setPositiveButton(R.string.restore) { _, _ -> run(uri, password) }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         }
     }
 
-    private fun run(uri: Uri) {
+    /** An older backup protected by a password: ask for it (nothing is changed yet). */
+    private fun askPassword(uri: Uri, wrong: Boolean) {
+        val field = android.widget.EditText(activity).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = activity.getString(R.string.backup_password_hint)
+        }
+        val pad = (20 * activity.resources.displayMetrics.density).toInt()
+        val box = android.widget.FrameLayout(activity).apply { setPadding(pad, pad / 2, pad, 0); addView(field) }
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.restore_password_title)
+            .setMessage(if (wrong) R.string.restore_password_wrong else R.string.restore_password_message)
+            .setView(box)
+            .setPositiveButton(R.string.restore) { _, _ -> confirm(uri, field.text.toString()) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun run(uri: Uri, password: String? = null) {
         val progress = AlertDialog.Builder(activity)
             .setMessage(R.string.restore_running)
             .setCancelable(false)
             .show()
         activity.lifecycleScope.launch {
-            val result = runCatching { backupManager.restore(uri) }
+            val result = runCatching { backupManager.restore(uri, password) }
             progress.dismiss()
             result.onSuccess { showResult(it) }.onFailure {
                 AlertDialog.Builder(activity)
@@ -134,7 +156,8 @@ class RestoreFlow(
             .show()
     }
 
-    private fun describe(s: BackupSummary): String = activity.getString(
+    private fun describe(s: BackupSummary): String = (if (s.archivedVideos > 0)
+        activity.getString(R.string.restore_contents_media, s.archivedVideos) + "\n" else "") + activity.getString(
         R.string.restore_contents,
         formatDate(s.exportedAt), s.videos, s.categories, s.folders, s.playlists, s.savedSearches,
         activity.getString(if (s.hasSettings) R.string.yes else R.string.no),

@@ -99,7 +99,15 @@ data class SettingsEntity(
 
     /** [com.myvideolibrary.app.data.model.EndOfClipAction.id] — stop/repeat/next. */
     @ColumnInfo(name = "end_of_clip_action")
-    val endOfClipAction: String = "next"
+    val endOfClipAction: String = "next",
+
+    /**
+     * Manual order from an outside build ("12,7,30…"). Kept so a database from that
+     * build opens without dropping anything; migration converts it into the custom
+     * order (videos.sort_index), which is what the app uses.
+     */
+    @ColumnInfo(name = "manual_order")
+    val manualOrder: String? = null
 ) {
     companion object {
         const val SINGLETON_ID = 1
