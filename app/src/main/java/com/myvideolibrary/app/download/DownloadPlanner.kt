@@ -72,11 +72,26 @@ object DownloadPlanner {
         if (resolved.isImage) {
             val all = pictures.ifEmpty { listOf(resolved.directUrl) }.filter { it.isNotBlank() }
             return when (kind) {
-                DownloadKind.IMAGE_ONLY, DownloadKind.FULL -> images(title, all)
-                DownloadKind.AUDIO_ONLY ->
-                    throw UnsatisfiableDownloadException("This post is a picture — it has no sound")
-                DownloadKind.VIDEO_ONLY, DownloadKind.SLIDESHOW ->
-                    throw UnsatisfiableDownloadException("This post is a picture — it has no video")
+                DownloadKind.IMAGE_ONLY -> images(title, all)
+                DownloadKind.AUDIO_ONLY -> {
+                    if (audio == null) throw UnsatisfiableDownloadException("This post is a picture — it has no sound")
+                    listOf(PlannedDownload(title, audio, audio, resolved.thumbnailUrl ?: all.firstOrNull(), DownloadKind.AUDIO_ONLY))
+                }
+                // A video was asked for: never hand back a still picture. Build a video
+                // from the picture(s), with the post's sound when it has one.
+                DownloadKind.FULL, DownloadKind.VIDEO_ONLY, DownloadKind.SLIDESHOW -> {
+                    if (all.isEmpty()) throw UnsatisfiableDownloadException("This post has no picture or video")
+                    listOf(
+                        PlannedDownload(
+                            title = title,
+                            directUrl = all.first(),
+                            audioUrl = if (kind == DownloadKind.VIDEO_ONLY) null else audio,
+                            thumbnailUrl = resolved.thumbnailUrl ?: all.first(),
+                            kind = DownloadKind.SLIDESHOW,
+                            imageUrls = all
+                        )
+                    )
+                }
             }
         }
 

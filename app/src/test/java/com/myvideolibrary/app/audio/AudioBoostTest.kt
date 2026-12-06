@@ -66,7 +66,8 @@ class AudioBoostTest {
         val quiet = LoudnessStats(peakDb = -20.0, gatedRmsDb = -40.0)
         assertEquals(BoostLevel.MEDIUM.maxGainDb, BoostPlanner.gainDb(quiet, BoostLevel.MEDIUM), 1e-9)
         val mid = LoudnessStats(peakDb = -3.0, gatedRmsDb = -20.0)
-        assertEquals(7.0, BoostPlanner.gainDb(mid, BoostLevel.MEDIUM), 1e-9)
+        // Wants +7 dB, but the peaks only have 2 dB of headroom: capped at 2 + 4 dB of limiting.
+        assertEquals(6.0, BoostPlanner.gainDb(mid, BoostLevel.MEDIUM), 1e-9)
         assertEquals(0.0, BoostPlanner.gainDb(mid, BoostLevel.OFF), 1e-9)
         assertEquals(0.0, BoostPlanner.gainDb(LoudnessStats(-100.0, -100.0), BoostLevel.HIGH), 1e-9)
     }
@@ -110,5 +111,31 @@ class AudioBoostTest {
         assertEquals(BoostLevel.HIGH, BoostLevel.DEFAULT)
         for (l in BoostLevel.entries) assertEquals(l, BoostLevel.fromId(l.id))
         assertEquals(BoostLevel.DEFAULT, BoostLevel.fromId("garbage"))
+    }
+
+    @Test fun planner_loudSong_getsAModestCleanBoost_notACrush() {
+        val loudSong = LoudnessStats(peakDb = 0.0, gatedRmsDb = -7.0)
+        val g = BoostPlanner.gainDb(loudSong, BoostLevel.HIGH)
+        assertTrue("gain $g", g >= BoostPlanner.MIN_USEFUL_DB && g <= BoostPlanner.MAX_LIMITING_DB + 1e-9)
+    }
+
+    @Test fun limiter_loudMusicLikeSignal_comesOutLouder_withoutClipping() {
+        // Music-like material: a bass + mid bed with short drum hits near full scale
+        // (real songs have ~10 dB between their peaks and their average level).
+        val frames = rate * 2
+        val hit = rate / 4
+        val input = FloatArray(frames * 2) { i ->
+            val f = i / 2
+            val t = f.toDouble() / rate
+            val bed = 0.16 * sin(2 * PI * 60 * t) + 0.10 * sin(2 * PI * 880 * t)
+            val drum = if (f % hit < rate / 100) 0.68 * sin(2 * PI * 150 * t) else 0.0
+            (bed + drum).toFloat()
+        }
+        val stats = LoudnessMeter(rate, 2).apply { addFloat(input) }.result()
+        val gain = BoostPlanner.gainDb(stats, BoostLevel.HIGH)
+        val out = process(input, gain)
+        assertTrue("peak ${peakDb(out)}", peakDb(out) <= -1.0 + 1e-6)
+        val after = LoudnessMeter(rate, 2).apply { addFloat(out) }.result()
+        assertTrue("louder by ${after.gatedRmsDb - stats.gatedRmsDb}", BoostPlanner.isLouder(stats, after))
     }
 }

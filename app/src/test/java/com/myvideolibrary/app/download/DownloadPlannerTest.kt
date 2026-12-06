@@ -110,4 +110,15 @@ class DownloadPlannerTest {
         assertEquals("mp4", DownloadPlanner.initialExtension(DownloadKind.VIDEO_ONLY))
         assertEquals("mp4", DownloadPlanner.initialExtension(DownloadKind.FULL))
     }
+
+    @Test fun picturePost_videoChoice_buildsAVideo_neverAStillPicture() {
+        val pic = video(VideoSource.INSTAGRAM).copy(isImage = true, imageUrls = listOf("https://x/p.jpg"))
+        for (k in listOf(DownloadKind.FULL, DownloadKind.VIDEO_ONLY)) {
+            val jobs = DownloadPlanner.plan(pic, k)
+            assertEquals(1, jobs.size)
+            assertEquals(DownloadKind.SLIDESHOW, jobs.single().kind)
+            assertEquals(listOf("https://x/p.jpg"), jobs.single().imageUrls)
+        }
+        assertEquals(DownloadKind.IMAGE_ONLY, DownloadPlanner.plan(pic, DownloadKind.IMAGE_ONLY).single().kind)
+    }
 }

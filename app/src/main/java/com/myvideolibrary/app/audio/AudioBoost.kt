@@ -25,8 +25,8 @@ enum class BoostLevel(
 ) {
     OFF("off", 0.0, 0.0, 0.0),
     LOW("low", -16.0, 2.0, 8.0),
-    MEDIUM("medium", -13.0, 4.0, 12.0),
-    HIGH("high", -11.0, 6.0, 16.0);
+    MEDIUM("medium", -13.0, 3.0, 10.0),
+    HIGH("high", -11.0, 4.0, 12.0);
 
     companion object {
         val DEFAULT = HIGH
@@ -117,15 +117,31 @@ object BoostPlanner {
     fun gainDb(stats: LoudnessStats, level: BoostLevel): Double {
         if (level == BoostLevel.OFF || stats.isSilent) return 0.0
         val wanted = level.targetDb - stats.gatedRmsDb
-        return wanted.coerceIn(level.minGainDb, level.maxGainDb)
+        val gain = wanted.coerceIn(level.minGainDb, level.maxGainDb)
+        // Clean, not crushed: the limiter may only shave the loudest peaks by a few
+        // dB. Asking more of it (a loud song + a big fixed gain) is what made boosted
+        // clips sound distorted and, squashed, no louder than the original.
+        val headroom = CEILING_DB - stats.peakDb
+        return min(gain, max(0.0, headroom) + MAX_LIMITING_DB).coerceAtLeast(MIN_USEFUL_DB)
     }
+
+    /** Output peak ceiling (dBFS), shared with [GainLimiter]. */
+    const val CEILING_DB = -1.0
+    /** Most gain reduction the limiter is asked to apply on peaks. */
+    const val MAX_LIMITING_DB = 4.0
+    /** Smallest boost worth a re-encode (still clearly louder, still clean). */
+    const val MIN_USEFUL_DB = 1.5
+
+    /** True when the exported file really came out louder than the source. */
+    fun isLouder(before: LoudnessStats, after: LoudnessStats): Boolean =
+        after.gatedRmsDb >= before.gatedRmsDb + 1.0
 }
 
 /**
  * Applies a fixed gain followed by a stereo-linked **look-ahead peak limiter**:
  * the gain reduction starts gliding down a few milliseconds *before* a loud peak
  * arrives, so peaks are tamed smoothly instead of being clipped (no crackle or
- * distortion), and releases over ~80 ms — fast enough to keep the boost, slow enough not to "pump".
+ * distortion), and releases over ~150 ms — smooth enough not to distort bass or "pump".
  * The output is guaranteed never to exceed [ceilingDb].
  *
  * Streaming and stateful: call [process] for each buffer and [flush] once at
@@ -136,9 +152,9 @@ class GainLimiter(
     sampleRate: Int,
     private val channels: Int,
     gainDb: Double,
-    ceilingDb: Double = -1.0,
-    lookAheadMs: Double = 5.0,
-    releaseMs: Double = 80.0
+    ceilingDb: Double = BoostPlanner.CEILING_DB,
+    lookAheadMs: Double = 8.0,
+    releaseMs: Double = 150.0
 ) {
     private val gain = dbToLinear(gainDb)
     private val ceiling = dbToLinear(ceilingDb)

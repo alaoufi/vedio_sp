@@ -66,6 +66,12 @@ object AudioBooster {
             return Result.Failed(error)
         }
         if (!output.exists() || output.length() == 0L) return Result.Failed("empty output")
+        // Never keep a result that isn't really louder than the original.
+        val after = withContext(Dispatchers.IO) { runCatching { measure(output) }.getOrNull() }
+        if (after == null || !BoostPlanner.isLouder(stats, after)) {
+            output.delete()
+            return Result.Skipped("not louder after export")
+        }
         return Result.Boosted(output, stats, gain)
     }
 
