@@ -678,4 +678,6 @@
     <string name="restore_password_wrong">That password didn\'t open the backup. Try again.</string>
     <string name="restore_contents_media">Contains the video files of %1$d clips (missing ones are restored from it).</string>
     <string name="auto_restore_done">Your library was brought back from the backup folder, including the clip files.</string>
+    <string name="auto_backup_last_error">Last attempt failed: %1$s</string>
+    <string name="auto_backup_media_status">Clip copies on the phone: %1$d of %2$d</string>
 </resources>

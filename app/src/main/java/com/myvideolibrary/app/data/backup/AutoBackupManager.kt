@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import kotlinx.coroutines.launch
 import javax.inject.Singleton
 
 /**
@@ -37,6 +38,9 @@ class AutoBackupManager @Inject constructor(
     val folderUri: Uri? get() = prefs.getString(K_TREE, null)?.let(Uri::parse)
     val lastBackupAt: Long get() = prefs.getLong(K_LAST, 0L)
     val lastResult: String? get() = prefs.getString(K_RESULT, null)
+    /** Clips stored inside the app that already have a copy in the backup folder / all of them. */
+    val mediaSafe: Int get() = prefs.getInt(K_MEDIA_SAFE, -1)
+    val mediaTotal: Int get() = prefs.getInt(K_MEDIA_TOTAL, -1)
 
     /** Turns on automatic backups to [treeUri]. No password: uses the built-in key. */
     fun enable(treeUri: Uri) {
@@ -101,7 +105,7 @@ class AutoBackupManager @Inject constructor(
     }
 
     /** Writes one encrypted backup into the chosen folder, rotating old ones. */
-    suspend fun backupNow(): kotlin.Result<Unit> = kotlin.runCatching {
+    suspend fun backupNow(mirrorInline: Boolean = true): kotlin.Result<Unit> = kotlin.runCatching {
         val tree = folderUri ?: error("No backup folder chosen")
         val dir = DocumentFile.fromTreeUri(context, tree) ?: error("Backup folder unavailable")
         if (!dir.canWrite()) error("Backup folder is not writable")
@@ -126,7 +130,7 @@ class AutoBackupManager @Inject constructor(
         }
         rotate(dir)
         // Copies of the clip files themselves, so a reinstall can bring them back.
-        runCatching { mirrorMedia() }
+        if (mirrorInline) runCatching { mirrorMedia() } else mirrorInBackground()
         prefs.edit()
             .putLong(K_LAST, System.currentTimeMillis())
             .putString(K_RESULT, RESULT_OK)
@@ -198,13 +202,19 @@ class AutoBackupManager @Inject constructor(
         val dir = mirrorDir(create = true) ?: return@withContext 0
         val have = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
         var copied = 0
-        for (v in videoDao.getAllOnce()) {
+        val clips = videoDao.getAllOnce()
+        val inside = clips.filter { appRelative(it.localPath) != null && java.io.File(it.localPath).isFile }
+        var safe = 0
+        for (v in clips) {
             for (path in listOf(v.localPath, v.thumbnailPath)) {
                 appRelative(path) ?: continue
                 val src = java.io.File(path!!)
                 if (!src.isFile || src.length() == 0L) continue
                 val existing = have[src.name]
-                if (existing != null && existing.length() == src.length()) continue
+                if (existing != null && existing.length() == src.length()) {
+                    if (path == v.localPath) safe++
+                    continue
+                }
                 existing?.delete()
                 val target = dir.createFile(MIME, src.name) ?: continue
                 val ok = runCatching {
@@ -212,9 +222,14 @@ class AutoBackupManager @Inject constructor(
                         src.inputStream().use { it.copyTo(out) }
                     } != null
                 }.getOrDefault(false)
-                if (ok && target.length() == src.length()) copied++ else runCatching { target.delete() }
+                if (ok && target.length() == src.length()) {
+                    copied++
+                    if (path == v.localPath) safe++
+                } else runCatching { target.delete() }
             }
+            prefs.edit().putInt(K_MEDIA_SAFE, safe).putInt(K_MEDIA_TOTAL, inside.size).apply()
         }
+        prefs.edit().putInt(K_MEDIA_SAFE, safe).putInt(K_MEDIA_TOTAL, inside.size).apply()
         copied
     }
 
@@ -251,6 +266,21 @@ class AutoBackupManager @Inject constructor(
             }
         }
         recovered
+    }
+
+    private val appScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+    @Volatile private var mirroring = false
+    val isMirroring: Boolean get() = mirroring
+
+    /** Copies the clip files without tying the work to the screen that asked for it. */
+    fun mirrorInBackground() {
+        if (mirroring) return
+        mirroring = true
+        appScope.launch {
+            try { runCatching { mirrorMedia() } } finally { mirroring = false }
+        }
     }
 
     /** One restorable backup, wherever it lives. */
@@ -324,5 +354,7 @@ class AutoBackupManager @Inject constructor(
         private const val K_TREE = "tree_uri"
         private const val K_LAST = "last_backup_at"
         private const val K_RESULT = "last_result"
+        private const val K_MEDIA_SAFE = "media_safe"
+        private const val K_MEDIA_TOTAL = "media_total"
     }
 }

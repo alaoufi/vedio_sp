@@ -349,7 +349,12 @@ class SettingsActivity : AppCompatActivity() {
             val last = autoBackupManager.lastBackupAt
                 .takeIf { it > 0 }?.let { Formatters.dateTime(it) }
                 ?: getString(R.string.auto_backup_never)
-            getString(R.string.auto_backup_on_format, folder, last)
+            val sb = StringBuilder(getString(R.string.auto_backup_on_format, folder, last))
+            autoBackupManager.lastResult?.takeIf { it != com.myvideolibrary.app.data.backup.AutoBackupManager.RESULT_OK }
+                ?.let { sb.append("\n").append(getString(R.string.auto_backup_last_error, it)) }
+            val total = autoBackupManager.mediaTotal
+            if (total >= 0) sb.append("\n").append(getString(R.string.auto_backup_media_status, autoBackupManager.mediaSafe, total))
+            sb.toString()
         }
     }
 
@@ -410,8 +415,14 @@ class SettingsActivity : AppCompatActivity() {
     private fun runBackupNow() {
         Toast.makeText(this, R.string.auto_backup_running, Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
-            val result = autoBackupManager.backupNow()
+            // The clip files are copied in the background (it can take minutes the
+            // first time); the status line shows how many are already safe.
+            val result = autoBackupManager.backupNow(mirrorInline = false)
             renderAutoBackup()
+            launch {
+                while (autoBackupManager.isMirroring) { kotlinx.coroutines.delay(2000); renderAutoBackup() }
+                renderAutoBackup()
+            }
             val msg = if (result.isSuccess) getString(R.string.auto_backup_done)
             else getString(R.string.auto_backup_failed, autoBackupManager.lastResult ?: "")
             Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()

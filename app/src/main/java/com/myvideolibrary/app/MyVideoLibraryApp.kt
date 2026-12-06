@@ -60,6 +60,10 @@ class MyVideoLibraryApp : Application(), Configuration.Provider {
         applyDefaultSortOnce()
         // Keep the daily auto-backup job armed across app updates / OEM work drops.
         runCatching { autoBackupManager.ensureScheduledIfEnabled() }
+        // Copy any clip that has no copy outside the app yet (incremental, in the
+        // background). Done while the app is open because some phones postpone or
+        // drop background jobs.
+        if (autoBackupManager.isEnabled) runCatching { autoBackupManager.mirrorInBackground() }
         // Self-heal: if the library was wiped but an external auto-backup exists,
         // restore it automatically so categories/titles/settings come back.
         appScope.launch { runCatching { autoBackupManager.autoRestoreIfEmpty() } }
