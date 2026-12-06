@@ -869,6 +869,8 @@ class DownloadWorker @AssistedInject constructor(
         if (!saveTree.isNullOrBlank()) {
             withContext(Dispatchers.IO) { copyToUserFolder(file, saveTree, title) }
         }
+        // Refresh the backup (and the copy of this new clip) outside the app soon.
+        com.myvideolibrary.app.data.backup.AutoBackupManager.scheduleSoon(applicationContext)
     }
 
     /**

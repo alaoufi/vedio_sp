@@ -49,6 +49,13 @@ class MyVideoLibraryApp : Application(), Configuration.Provider {
         themeManager.apply()
         // Re-lock the app whenever it is sent to the background.
         ProcessLifecycleOwner.get().lifecycle.addObserver(appLockManager)
+        // Whenever the app is closed, refresh the backup outside the app shortly after:
+        // Android runs nothing at uninstall time, so the copy must already be recent.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                com.myvideolibrary.app.data.backup.AutoBackupManager.scheduleSoon(this@MyVideoLibraryApp)
+            }
+        })
         normalizeDownloadDefaultsOnce()
         applyDefaultSortOnce()
         // Keep the daily auto-backup job armed across app updates / OEM work drops.

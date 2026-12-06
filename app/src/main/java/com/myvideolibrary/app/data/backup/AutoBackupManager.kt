@@ -93,8 +93,10 @@ class AutoBackupManager @Inject constructor(
                 .filter { it.isFile && it.name?.endsWith(BackupNaming.EXT) == true }
                 .maxByOrNull { f -> BackupNaming.timestampOf(f.name ?: "") ?: f.lastModified() }
                 ?: return@runCatching false
-            backupManager.restore(newest.uri, makeSafetyBackup = false, applyLocaleNow = true)
+            val restored = backupManager.restore(newest.uri, makeSafetyBackup = false, applyLocaleNow = true)
                 .summary.videos > 0
+            runCatching { recoverFromMirror() }
+            restored
         }.getOrDefault(false)
     }
 
@@ -103,14 +105,28 @@ class AutoBackupManager @Inject constructor(
         val tree = folderUri ?: error("No backup folder chosen")
         val dir = DocumentFile.fromTreeUri(context, tree) ?: error("Backup folder unavailable")
         if (!dir.canWrite()) error("Backup folder is not writable")
+        // Never let an empty library (e.g. right after a reinstall) replace a real backup.
+        if (backupManager.isLibraryEmpty()) error("The library is empty — nothing to back up")
 
         val bytes = backupManager.exportBytes(BackupNaming.Kind.AUTO)
-        val name = BackupNaming.name(BackupNaming.Kind.AUTO, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val name = BackupNaming.name(BackupNaming.Kind.AUTO, now)
         val file = dir.createFile(MIME, name) ?: error("Could not create the backup file")
         context.contentResolver.openOutputStream(file.uri)?.use { it.write(bytes) }
             ?: error("Could not write the backup file")
 
+        // One automatic backup per day, always the latest state of that day: the app
+        // backs up every time it is closed, and this keeps those frequent copies from
+        // pushing the older days (the history) out of the rotation.
+        dir.listFiles().forEach { f ->
+            val n = f.name ?: return@forEach
+            if (n == name || BackupNaming.kindOf(n, inAppStorage = false) != BackupNaming.Kind.AUTO) return@forEach
+            val ts = BackupNaming.timestampOf(n) ?: return@forEach
+            if (sameDay(ts, now)) runCatching { f.delete() }
+        }
         rotate(dir)
+        // Copies of the clip files themselves, so a reinstall can bring them back.
+        runCatching { mirrorMedia() }
         prefs.edit()
             .putLong(K_LAST, System.currentTimeMillis())
             .putString(K_RESULT, RESULT_OK)
@@ -147,6 +163,95 @@ class AutoBackupManager @Inject constructor(
         rotate(dir)
         true
     }.getOrDefault(false)
+
+    private fun sameDay(a: Long, b: Long): Boolean {
+        val ca = java.util.Calendar.getInstance().apply { timeInMillis = a }
+        val cb = java.util.Calendar.getInstance().apply { timeInMillis = b }
+        return ca.get(java.util.Calendar.YEAR) == cb.get(java.util.Calendar.YEAR) &&
+            ca.get(java.util.Calendar.DAY_OF_YEAR) == cb.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+
+    // ---- Copies of the clip files (they live inside the app for speed) ----
+
+    private fun mirrorDir(create: Boolean): DocumentFile? {
+        val tree = folderUri ?: return null
+        val root = DocumentFile.fromTreeUri(context, tree) ?: return null
+        root.findFile(MIRROR_DIR)?.takeIf { it.isDirectory }?.let { return it }
+        return if (create && root.canWrite()) root.createDirectory(MIRROR_DIR) else null
+    }
+
+    /** "files/videos/x.mp4" for a path inside this app's private files (any spelling). */
+    private fun appRelative(path: String?): String? {
+        if (path.isNullOrBlank() || path.startsWith("content://")) return null
+        val marker = "/" + context.packageName + "/files/"
+        val i = path.indexOf(marker)
+        return if (i >= 0) path.substring(i + marker.length) else null
+    }
+
+    /**
+     * Copies every clip (and thumbnail) stored inside the app into the backup
+     * folder's [MIRROR_DIR], skipping files already copied with the same size.
+     * Clips stay inside the app (fast); the copy is what survives an uninstall.
+     * Never deletes anything. Returns the number of files copied.
+     */
+    suspend fun mirrorMedia(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dir = mirrorDir(create = true) ?: return@withContext 0
+        val have = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
+        var copied = 0
+        for (v in videoDao.getAllOnce()) {
+            for (path in listOf(v.localPath, v.thumbnailPath)) {
+                appRelative(path) ?: continue
+                val src = java.io.File(path!!)
+                if (!src.isFile || src.length() == 0L) continue
+                val existing = have[src.name]
+                if (existing != null && existing.length() == src.length()) continue
+                existing?.delete()
+                val target = dir.createFile(MIME, src.name) ?: continue
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(target.uri, "w")?.use { out ->
+                        src.inputStream().use { it.copyTo(out) }
+                    } != null
+                }.getOrDefault(false)
+                if (ok && target.length() == src.length()) copied++ else runCatching { target.delete() }
+            }
+        }
+        copied
+    }
+
+    /**
+     * After a reinstall / restore: brings back, from the copies in the backup folder,
+     * every clip and thumbnail whose file is missing inside the app, and points the
+     * library at it. Returns the number of clips whose video file came back.
+     */
+    suspend fun recoverFromMirror(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dir = mirrorDir(create = false) ?: return@withContext 0
+        val have = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
+        fun bringBack(path: String?): String? {
+            val rel = appRelative(path) ?: return null
+            if (java.io.File(path!!).isFile) return null
+            val copy = have[rel.substringAfterLast('/')] ?: return null
+            val dest = java.io.File(context.filesDir, rel)
+            dest.parentFile?.mkdirs()
+            val tmp = java.io.File(dest.parentFile, dest.name + ".part")
+            val ok = runCatching {
+                context.contentResolver.openInputStream(copy.uri)?.use { input ->
+                    tmp.outputStream().use { input.copyTo(it) }
+                } != null
+            }.getOrDefault(false)
+            if (!ok || tmp.length() != copy.length() || !tmp.renameTo(dest)) { tmp.delete(); return null }
+            return dest.absolutePath
+        }
+        var recovered = 0
+        for (v in videoDao.getAllOnce()) {
+            val video = bringBack(v.localPath)
+            val thumb = bringBack(v.thumbnailPath)
+            if (video != null || thumb != null) {
+                videoDao.update(v.copy(localPath = video ?: v.localPath, thumbnailPath = thumb ?: v.thumbnailPath))
+                if (video != null) recovered++
+            }
+        }
+        recovered
+    }
 
     /** One restorable backup, wherever it lives. */
     data class Entry(
@@ -190,7 +295,26 @@ class AutoBackupManager @Inject constructor(
     }
 
     companion object {
+        /**
+         * Backs up a couple of minutes after the app is closed or a download
+         * finishes, so the copy outside the app is always recent — Android gives an
+         * app no chance to run anything while it is being uninstalled.
+         */
+        fun scheduleSoon(context: Context) {
+            val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!p.getBoolean(K_ENABLED, false)) return
+            runCatching {
+                val req = androidx.work.OneTimeWorkRequestBuilder<AutoBackupWorker>()
+                    .setInitialDelay(2, TimeUnit.MINUTES)
+                    .build()
+                WorkManager.getInstance(context)
+                    .enqueueUniqueWork(WORK_SOON, androidx.work.ExistingWorkPolicy.REPLACE, req)
+            }
+        }
+
         const val RESULT_OK = "ok"
+        const val MIRROR_DIR = "mvl_media"
+        private const val WORK_SOON = "auto_backup_soon"
         private const val WORK = "auto_backup"
         private const val KEEP = 5
         private const val KEEP_MANUAL = 10

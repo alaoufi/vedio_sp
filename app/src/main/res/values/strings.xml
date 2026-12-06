@@ -677,4 +677,5 @@
     <string name="restore_password_message">This older backup was made with a password. Enter it to restore.</string>
     <string name="restore_password_wrong">That password didn\'t open the backup. Try again.</string>
     <string name="restore_contents_media">Contains the video files of %1$d clips (missing ones are restored from it).</string>
+    <string name="auto_restore_done">Your library was brought back from the backup folder, including the clip files.</string>
 </resources>

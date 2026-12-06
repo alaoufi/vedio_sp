@@ -391,7 +391,20 @@ class SettingsActivity : AppCompatActivity() {
     private fun promptEnableAutoBackup(treeUri: Uri) {
         autoBackupManager.enable(treeUri)
         renderAutoBackup()
-        runBackupNow()
+        lifecycleScope.launch {
+            // Choosing the folder again after a reinstall: bring the library back from it
+            // (data + the copies of the clips) instead of backing up an empty library.
+            if (backupManager.isLibraryEmpty()) {
+                val restored = autoBackupManager.autoRestoreIfEmpty()
+                renderAutoBackup()
+                if (restored) {
+                    androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                        .setMessage(R.string.auto_restore_done)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
+            } else runBackupNow()
+        }
     }
 
     private fun runBackupNow() {

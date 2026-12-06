@@ -129,7 +129,12 @@ class RestoreFlow(
             .setCancelable(false)
             .show()
         activity.lifecycleScope.launch {
-            val result = runCatching { backupManager.restore(uri, password) }
+            val result = runCatching {
+                val r = backupManager.restore(uri, password)
+                // Bring back missing clip files from their copies in the backup folder.
+                val back = if (r.missingFiles > 0) runCatching { autoBackupManager.recoverFromMirror() }.getOrDefault(0) else 0
+                r.copy(missingFiles = (r.missingFiles - back).coerceAtLeast(0))
+            }
             progress.dismiss()
             result.onSuccess { showResult(it) }.onFailure {
                 AlertDialog.Builder(activity)
