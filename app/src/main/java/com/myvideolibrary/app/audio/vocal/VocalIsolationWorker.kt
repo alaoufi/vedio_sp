@@ -54,6 +54,14 @@ class VocalIsolationWorker @AssistedInject constructor(
         val notifId = (NOTIF_BASE + id % 100_000).toInt()
         val dir = File(ctx.cacheDir, "vocal/$id").apply { mkdirs() }
         try {
+            // The model needs ~1.4 GB while it runs; refuse clearly on a phone that
+            // can't give it that, instead of being killed half-way again and again.
+            val mem = android.app.ActivityManager.MemoryInfo().also {
+                ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it)
+            }
+            if (mem.totalMem < MIN_TOTAL_RAM) {
+                return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_low_memory))
+            }
             // 1) The model (downloaded once).
             if (!VocalModelStore.isReady(ctx)) {
                 notify(notifId, title, ctx.getString(R.string.vocal_step_model), 0f)
@@ -205,6 +213,7 @@ class VocalIsolationWorker @AssistedInject constructor(
         const val KEY_PROGRESS = "progress"
         private const val CHANNEL = "voice_isolation"
         private const val NOTIF_BASE = 700_000
+        private const val MIN_TOTAL_RAM = 3L * 1024 * 1024 * 1024
 
         fun workName(videoId: Long) = "vocal_$videoId"
 
@@ -225,6 +234,10 @@ class OnnxSpectrumModel(modelFile: File) : SpectrumModel, AutoCloseable {
         ai.onnxruntime.OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
             setOptimizationLevel(ai.onnxruntime.OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            // Without these ONNX Runtime keeps ~2.5 GB of buffers for this model;
+            // with them it peaks at ~1.35 GB at the same speed (measured).
+            setCPUArenaAllocator(false)
+            setMemoryPatternOptimization(false)
         }
     )
     private val name = session.inputNames.first()

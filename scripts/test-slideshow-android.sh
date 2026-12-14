@@ -29,7 +29,7 @@ printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' \
   "$ANDROID_AVD_HOME/slideshow-test.avd" > "$ANDROID_AVD_HOME/slideshow-test.ini"
 "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx slideshow-test
 "$ANDROID_HOME/emulator/emulator" -avd slideshow-test -no-window -no-audio \
-  -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect -memory 2048 -cores 2 \
+  -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect -memory 4096 -cores 2 \
   > emulator.log 2>&1 &
 emulator_pid=$!
 trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT

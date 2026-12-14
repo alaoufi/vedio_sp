@@ -694,4 +694,5 @@
     <string name="vocal_failed">Couldn\'t isolate the voice: %1$s</string>
     <string name="vocal_no_audio">This clip has no sound</string>
     <string name="vocal_no_voice">No human voice was found in this clip</string>
+    <string name="vocal_low_memory">This phone doesn\'t have enough memory for voice isolation</string>
 </resources>

@@ -661,4 +661,5 @@
     <string name="vocal_failed">تعذّر عزل الصوت: %1$s</string>
     <string name="vocal_no_audio">المقطع ليس فيه صوت</string>
     <string name="vocal_no_voice">لم يُعثر على صوت بشري في هذا المقطع</string>
+    <string name="vocal_low_memory">ذاكرة هذا الهاتف لا تكفي لعزل الصوت</string>
 </resources>
