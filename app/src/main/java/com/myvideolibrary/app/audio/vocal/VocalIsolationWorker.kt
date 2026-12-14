@@ -71,13 +71,17 @@ class VocalIsolationWorker @AssistedInject constructor(
             }
             coroutineContext.ensureActive()
 
+            // The original, as a plain file (clips kept in a chosen folder are content:// URIs).
+            val source = localCopy(video.localPath, dir)
+                ?: return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_no_audio))
+
             // 2) The clip's sound as 44.1 kHz stereo (kept for a resume).
             val pcm = File(dir, "input.f32")
             val decodedMark = File(dir, "input.ok")
             if (!decodedMark.exists()) {
                 notify(notifId, title, ctx.getString(R.string.vocal_step_read), 0f)
                 val ok = withContext(Dispatchers.IO) {
-                    PcmTools.decodeToStereo44k(File(video.localPath), pcm) { p ->
+                    PcmTools.decodeToStereo44k(source, pcm) { p ->
                         notify(notifId, title, ctx.getString(R.string.vocal_step_read), p)
                     }
                 }
@@ -100,7 +104,6 @@ class VocalIsolationWorker @AssistedInject constructor(
                     for (k in done until count) {
                         coroutineContext.ensureActive()
                         notify(notifId, title, ctx.getString(R.string.vocal_step_separate), k.toFloat() / count)
-                        setProgress(workDataOf(KEY_PROGRESS to k * 100 / count))
                         val part = sep.separateChunk(input::read, frames, k)
                         out.write(part)
                     }
@@ -113,9 +116,19 @@ class VocalIsolationWorker @AssistedInject constructor(
             val peak = PcmTools.peak(voice)
             if (peak < 1e-4f) return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_no_voice))
             val gain = (0.89f / peak).coerceAtMost(4f) // to -1 dBFS, at most +12 dB
-            val outFile = storageManager.newVideoFile("m4a")
-            withContext(Dispatchers.IO) { PcmTools.encodeAac(voice, outFile, gain) }
-            val finalFile = boost(outFile)
+            val voiceM4a = storageManager.newVideoFile("m4a")
+            withContext(Dispatchers.IO) { PcmTools.encodeAac(voice, voiceM4a, gain) }
+            val boosted = boost(voiceM4a)
+            // A video stays a video: same picture, the voice instead of the old sound.
+            val isVideo = video.mediaType != com.myvideolibrary.app.data.model.MediaType.AUDIO.id && hasVideoTrack(source)
+            val finalFile = if (isVideo) {
+                val mp4 = storageManager.newVideoFile("mp4")
+                val ok = withContext(Dispatchers.IO) {
+                    com.myvideolibrary.app.download.VideoMuxer.mux(source, boosted, mp4)
+                }
+                if (ok) { boosted.delete(); mp4 } else boosted // e.g. a WebM picture: keep the voice alone
+            } else boosted
+            val asVideo = finalFile.extension.equals("mp4", true)
             val thumb = video.thumbnailPath?.let { src ->
                 runCatching {
                     val t = storageManager.newThumbnailFile()
@@ -123,14 +136,19 @@ class VocalIsolationWorker @AssistedInject constructor(
                 }.getOrNull()
             }
             val durationMs = frames * 1000 / MdxSeparator.SAMPLE_RATE
-            videoDao.insert(
+            val newTitle = uniqueTitle("$title ${ctx.getString(R.string.vocal_title_suffix)}")
+            val newId = videoDao.insert(
                 VideoEntity(
-                    title = "$title ${ctx.getString(R.string.vocal_title_suffix)}",
+                    title = newTitle,
                     description = video.description,
                     thumbnailPath = thumb,
                     localPath = finalFile.absolutePath,
                     source = video.source,
-                    mediaType = com.myvideolibrary.app.data.model.MediaType.AUDIO.id,
+                    mediaType = if (asVideo) com.myvideolibrary.app.data.model.MediaType.VIDEO.id
+                        else com.myvideolibrary.app.data.model.MediaType.AUDIO.id,
+                    width = if (asVideo) video.width else 0,
+                    height = if (asVideo) video.height else 0,
+                    quality = if (asVideo) video.quality else null,
                     sourceUrl = video.sourceUrl,
                     duration = durationMs,
                     fileSize = finalFile.length(),
@@ -144,7 +162,7 @@ class VocalIsolationWorker @AssistedInject constructor(
             dir.deleteRecursively()
             done(notifId, title, ctx.getString(R.string.vocal_done))
             com.myvideolibrary.app.data.backup.AutoBackupManager.scheduleSoon(ctx)
-            Result.success()
+            Result.success(workDataOf(KEY_NEW_ID to newId, KEY_NEW_TITLE to newTitle))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // stopped by Android: the next run resumes from the saved chunks
         } catch (e: Exception) {
@@ -169,7 +187,39 @@ class VocalIsolationWorker @AssistedInject constructor(
     private fun fail(notifId: Int, title: String, dir: File, why: String): Result {
         dir.deleteRecursively()
         done(notifId, title, ctx.getString(R.string.vocal_failed, why))
-        return Result.failure()
+        return Result.failure(workDataOf(KEY_ERROR to why))
+    }
+
+    /** "<title> صوت", or "<title> صوت 2", "… 3" when that name is already in the library. */
+    private suspend fun uniqueTitle(base: String): String {
+        val taken = videoDao.getAllOnce().map { it.title.trim() }.toHashSet()
+        if (base !in taken) return base
+        var n = 2
+        while ("$base $n" in taken) n++
+        return "$base $n"
+    }
+
+    private fun hasVideoTrack(f: File): Boolean = runCatching {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(f.absolutePath)
+            (0 until ex.trackCount).any {
+                ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            }
+        } finally { ex.release() }
+    }.getOrDefault(false)
+
+    /** A readable file for the clip; content:// clips are copied once into the job folder. */
+    private fun localCopy(path: String, dir: File): File? {
+        if (!path.startsWith("content://")) return File(path).takeIf { it.isFile }
+        val copy = File(dir, "source")
+        if (copy.isFile && copy.length() > 0) return copy
+        return runCatching {
+            ctx.contentResolver.openInputStream(android.net.Uri.parse(path))?.use { i ->
+                copy.outputStream().use { i.copyTo(it) }
+            }
+            copy.takeIf { it.length() > 0 }
+        }.getOrNull()
     }
 
     private fun channel() {
@@ -185,6 +235,8 @@ class VocalIsolationWorker @AssistedInject constructor(
         val now = System.currentTimeMillis()
         if (now - lastNotify < 700 && p in 0.001f..0.999f) return
         lastNotify = now
+        // For the progress shown on the player screen.
+        runCatching { setProgressAsync(workDataOf(KEY_STEP to step, KEY_PROGRESS to (p * 100).toInt())) }
         runCatching {
             channel()
             notifications.notify(id, NotificationCompat.Builder(ctx, CHANNEL)
@@ -211,6 +263,10 @@ class VocalIsolationWorker @AssistedInject constructor(
         private const val TAG = "VocalIsolation"
         const val KEY_VIDEO_ID = "video_id"
         const val KEY_PROGRESS = "progress"
+        const val KEY_STEP = "step"
+        const val KEY_NEW_ID = "new_id"
+        const val KEY_NEW_TITLE = "new_title"
+        const val KEY_ERROR = "error"
         private const val CHANNEL = "voice_isolation"
         private const val NOTIF_BASE = 700_000
         private const val MIN_TOTAL_RAM = 3L * 1024 * 1024 * 1024

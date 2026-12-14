@@ -682,7 +682,7 @@
     <string name="auto_backup_media_status">Clip copies on the phone: %1$d of %2$d</string>
     <string name="vocal_isolate">Isolate voice</string>
     <string name="vocal_title_suffix">صوت</string>
-    <string name="vocal_confirm">Only the human voice of this clip is saved, as a new audio item named after the clip plus «صوت». The music is dropped, not saved; the original clip stays as it is.\n\nRuns in the background and can take a few minutes depending on the clip length; follow it in the notifications.</string>
+    <string name="vocal_confirm">A new clip with only the human voice is added, named after the clip plus «صوت». The music is dropped, not saved; the original clip stays as it is.\n\nRuns in the background and can take a few minutes depending on the clip length; follow it in the notifications.</string>
     <string name="vocal_confirm_first_time">First time only: the isolation model (about 67 MB) is downloaded, which needs internet. After that it works offline.</string>
     <string name="vocal_start">Start</string>
     <string name="vocal_started">Voice isolation started — follow it in the notifications</string>
@@ -695,4 +695,7 @@
     <string name="vocal_no_audio">This clip has no sound</string>
     <string name="vocal_no_voice">No human voice was found in this clip</string>
     <string name="vocal_low_memory">This phone doesn\'t have enough memory for voice isolation</string>
+    <string name="vocal_background">Continue in background</string>
+    <string name="vocal_done_named">Done. The original is unchanged; a new clip without music was added:\n«%1$s»</string>
+    <string name="vocal_play_new">Play it</string>
 </resources>

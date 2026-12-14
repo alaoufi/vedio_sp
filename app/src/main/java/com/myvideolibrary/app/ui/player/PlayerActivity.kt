@@ -309,14 +309,22 @@ class PlayerActivity : AppCompatActivity() {
                 10 -> { showSleepTimerMenu(anchor); true }
                 11 -> { toggleLoop(); true }
                 12 -> { captureFrame(); true }
-                13 -> { confirmVocalIsolation(); true }
+                13 -> {
+                    val running = runCatching {
+                        androidx.work.WorkManager.getInstance(this)
+                            .getWorkInfosForUniqueWork(com.myvideolibrary.app.audio.vocal.VocalIsolationWorker.workName(videoId))
+                            .get().any { !it.state.isFinished }
+                    }.getOrDefault(false)
+                    if (running) { player?.pause(); showVocalProgress(videoId) } else confirmVocalIsolation()
+                    true
+                }
                 else -> false
             }
         }
         popup.show()
     }
 
-    /** «عزل الصوت»: keep only the human voice of this clip, as a new audio item. */
+    /** «عزل الصوت»: keep only the human voice of this clip, as a new clip. */
     private fun confirmVocalIsolation() {
         val id = videoId.takeIf { it > 0 } ?: return
         val firstTime = !com.myvideolibrary.app.audio.vocal.VocalModelStore.isReady(this)
@@ -326,11 +334,76 @@ class PlayerActivity : AppCompatActivity() {
             .setTitle(R.string.vocal_isolate)
             .setMessage(msg)
             .setPositiveButton(R.string.vocal_start) { _, _ ->
+                player?.pause()
                 com.myvideolibrary.app.audio.vocal.VocalIsolationWorker.start(this, id)
-                android.widget.Toast.makeText(this, R.string.vocal_started, android.widget.Toast.LENGTH_LONG).show()
+                showVocalProgress(id)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    private var vocalDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /** The isolation indicator: step + percentage, until the new clip is ready. */
+    private fun showVocalProgress(id: Long) {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val stepText = android.widget.TextView(this).apply { setText(R.string.vocal_step_read) }
+        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; isIndeterminate = true
+        }
+        val pct = android.widget.TextView(this).apply { gravity = android.view.Gravity.END }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(stepText); addView(bar); addView(pct)
+        }
+        vocalDialog?.dismiss()
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.vocal_isolate)
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton(R.string.vocal_background, null)
+            .show()
+        vocalDialog = dialog
+        val live = androidx.work.WorkManager.getInstance(this)
+            .getWorkInfosForUniqueWorkLiveData(com.myvideolibrary.app.audio.vocal.VocalIsolationWorker.workName(id))
+        live.observe(this, object : androidx.lifecycle.Observer<List<androidx.work.WorkInfo>> {
+            override fun onChanged(value: List<androidx.work.WorkInfo>) {
+                val info = value.lastOrNull() ?: return
+                val W = com.myvideolibrary.app.audio.vocal.VocalIsolationWorker
+                when (info.state) {
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        live.removeObserver(this); dialog.dismiss()
+                        val newId = info.outputData.getLong(W.KEY_NEW_ID, -1)
+                        val name = info.outputData.getString(W.KEY_NEW_TITLE).orEmpty()
+                        val done = androidx.appcompat.app.AlertDialog.Builder(this@PlayerActivity)
+                            .setTitle(R.string.vocal_isolate)
+                            .setMessage(getString(R.string.vocal_done_named, name))
+                            .setNegativeButton(android.R.string.ok, null)
+                        if (newId > 0) done.setPositiveButton(R.string.vocal_play_new) { _, _ ->
+                            startActivity(intent(this@PlayerActivity, newId))
+                        }
+                        done.show()
+                    }
+                    androidx.work.WorkInfo.State.FAILED, androidx.work.WorkInfo.State.CANCELLED -> {
+                        live.removeObserver(this); dialog.dismiss()
+                        val why = info.outputData.getString(W.KEY_ERROR) ?: ""
+                        androidx.appcompat.app.AlertDialog.Builder(this@PlayerActivity)
+                            .setTitle(R.string.vocal_isolate)
+                            .setMessage(getString(R.string.vocal_failed, why))
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show()
+                    }
+                    else -> {
+                        info.progress.getString(W.KEY_STEP)?.let { stepText.text = it }
+                        val p = info.progress.getInt(W.KEY_PROGRESS, -1)
+                        if (p >= 0) {
+                            bar.isIndeterminate = false; bar.progress = p; pct.text = "$p%"
+                        }
+                    }
+                }
+            }
+        })
     }
 
     // ---- Loop / sleep timer / frame capture ----

@@ -649,7 +649,7 @@
     <string name="auto_backup_media_status">نُسخ المقاطع في الجهاز: %1$d من %2$d</string>
     <string name="vocal_isolate">عزل الصوت</string>
     <string name="vocal_title_suffix">صوت</string>
-    <string name="vocal_confirm">يُحفظ الصوت البشري فقط من هذا المقطع كملف صوتي جديد في المكتبة باسم المقطع ومعه كلمة «صوت». الموسيقى تُحذف ولا تُحفظ، والمقطع الأصلي يبقى كما هو.\n\nيعمل في الخلفية وقد يأخذ بضع دقائق حسب طول المقطع، وتتابع تقدّمه في الإشعارات.</string>
+    <string name="vocal_confirm">يُضاف مقطع جديد فيه الصوت البشري فقط، باسم المقطع ومعه كلمة «صوت». الموسيقى تُحذف ولا تُحفظ، والمقطع الأصلي يبقى كما هو.\n\nيعمل في الخلفية وقد يأخذ بضع دقائق حسب طول المقطع، وتتابع تقدّمه في الإشعارات.</string>
     <string name="vocal_confirm_first_time">أول مرة فقط: يُنزّل نموذج العزل (حوالي 67 ميجابايت) ويحتاج إنترنت، وبعدها يعمل بدون إنترنت.</string>
     <string name="vocal_start">ابدأ</string>
     <string name="vocal_started">بدأ عزل الصوت — تابع التقدّم في الإشعارات</string>
@@ -662,4 +662,7 @@
     <string name="vocal_no_audio">المقطع ليس فيه صوت</string>
     <string name="vocal_no_voice">لم يُعثر على صوت بشري في هذا المقطع</string>
     <string name="vocal_low_memory">ذاكرة هذا الهاتف لا تكفي لعزل الصوت</string>
+    <string name="vocal_background">متابعة في الخلفية</string>
+    <string name="vocal_done_named">تم. الأصل بقي كما هو، وأُضيف مقطع جديد بدون موسيقى:\n«%1$s»</string>
+    <string name="vocal_play_new">تشغيله</string>
 </resources>
