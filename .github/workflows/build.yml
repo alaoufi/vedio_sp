@@ -56,7 +56,7 @@ jobs:
           if-no-files-found: error
 
       - name: Verify slideshow audio and playback on Android before release
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: bash scripts/test-slideshow-android.sh '${{ env.APP_BUILD }}'
 
       - name: Upload Android media test diagnostics

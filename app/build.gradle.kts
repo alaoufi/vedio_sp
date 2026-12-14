@@ -88,6 +88,13 @@ android {
     }
 
     packaging {
+        // Compress native libraries inside the APK (the voice model runtime is large):
+        // a much smaller download for every update; Android unpacks them on install.
+        jniLibs {
+            useLegacyPackaging = true
+            // 32-bit x86 is only old emulators — no phone needs it.
+            excludes += "lib/x86/**"
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/DEPENDENCIES"
@@ -174,6 +181,12 @@ dependencies {
 
     // Tesseract — offline OCR for the image editor's "extract text"
     implementation(libs.tesseract4android)
+
+    // Voice isolation: MDX-Net vocal model run on the device with ONNX Runtime;
+    // JTransforms for the STFT (any length FFT, 7680 points here).
+    implementation(libs.onnxruntime.android)
+    implementation(libs.jtransforms)
+    testImplementation(libs.onnxruntime.jvm)
 
     // Java 8+ API desugaring. The _nio variant (matching NewPipe) backports the
     // broader java.* surface NewPipeExtractor needs on older Android — notably

@@ -9,6 +9,9 @@ if ! command -v ffmpeg >/dev/null; then
 fi
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:duration=164' \
   -ar 44100 -ac 2 -codec:a libmp3lame -y app/src/androidTest/assets/tone.mp3
+# Voice isolation input: 48 kHz mono (exercises the resampler and mono→stereo).
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=300:duration=8:sample_rate=48000' \
+  -ac 1 -codec:a libmp3lame -y app/src/androidTest/assets/voice_test.mp3
 
 test -e /dev/kvm
 sudo chmod a+rw /dev/kvm
@@ -45,4 +48,4 @@ if [ "$booted" != true ]; then cat emulator.log; exit 1; fi
 adb shell input keyevent 82
 ./gradlew connectedDebugAndroidTest --stacktrace \
   -PversionCode="$1" -PversionName="1.0.$1" \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.myvideolibrary.app.util.SlideshowMediaTest,com.myvideolibrary.app.data.backup.BackupRestoreTest,com.myvideolibrary.app.util.ApkUpdateVerifyTest,com.myvideolibrary.app.data.local.SchemaUpgradeTest
+  -Pandroid.testInstrumentationRunnerArguments.class=com.myvideolibrary.app.util.SlideshowMediaTest,com.myvideolibrary.app.data.backup.BackupRestoreTest,com.myvideolibrary.app.util.ApkUpdateVerifyTest,com.myvideolibrary.app.data.local.SchemaUpgradeTest,com.myvideolibrary.app.audio.VocalIsolationTest

@@ -1,4 +1,6 @@
 [versions]
+onnxruntime = "1.20.0"
+jtransforms = "3.1"
 agp = "8.6.1"
 kotlin = "1.9.24"
 ksp = "1.9.24-1.0.20"
@@ -37,6 +39,9 @@ androidxJunit = "1.2.1"
 espresso = "3.6.1"
 
 [libraries]
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntime" }
+onnxruntime-jvm = { group = "com.microsoft.onnxruntime", name = "onnxruntime", version.ref = "onnxruntime" }
+jtransforms = { group = "com.github.wendykierp", name = "JTransforms", version.ref = "jtransforms" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-palette = { group = "androidx.palette", name = "palette-ktx", version.ref = "palette" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }

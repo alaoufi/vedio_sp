@@ -1,0 +1,242 @@
+package com.myvideolibrary.app.audio.vocal
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.hilt.work.HiltWorker
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import com.myvideolibrary.app.R
+import com.myvideolibrary.app.data.local.dao.VideoDao
+import com.myvideolibrary.app.data.local.entity.VideoEntity
+import com.myvideolibrary.app.util.StorageManager
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.io.File
+import java.io.RandomAccessFile
+import kotlin.coroutines.coroutineContext
+
+/**
+ * «عزل الصوت»: keeps only the human voice of a clip (music dropped, never saved)
+ * and adds it to the library as a new audio item named "<title> صوت".
+ *
+ * Runs in the background and RESUMES where it stopped: the decoded audio and
+ * every separated chunk are kept on disk, so if Android stops the job (its
+ * 10-minute limit, the phone restarting) the next run continues from the last
+ * finished chunk instead of starting over.
+ */
+@HiltWorker
+class VocalIsolationWorker @AssistedInject constructor(
+    @Assisted appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val videoDao: VideoDao,
+    private val storageManager: StorageManager,
+    private val okHttpClient: OkHttpClient
+) : CoroutineWorker(appContext, params) {
+
+    private val ctx get() = applicationContext
+    private val notifications by lazy { ctx.getSystemService(NotificationManager::class.java) }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.Default) {
+        val id = inputData.getLong(KEY_VIDEO_ID, -1)
+        val video = videoDao.getById(id) ?: return@withContext Result.failure()
+        val title = video.title
+        val notifId = (NOTIF_BASE + id % 100_000).toInt()
+        val dir = File(ctx.cacheDir, "vocal/$id").apply { mkdirs() }
+        try {
+            // 1) The model (downloaded once).
+            if (!VocalModelStore.isReady(ctx)) {
+                notify(notifId, title, ctx.getString(R.string.vocal_step_model), 0f)
+                withContext(Dispatchers.IO) {
+                    VocalModelStore.ensure(ctx, okHttpClient) { p -> notify(notifId, title, ctx.getString(R.string.vocal_step_model), p) }
+                }
+            }
+            coroutineContext.ensureActive()
+
+            // 2) The clip's sound as 44.1 kHz stereo (kept for a resume).
+            val pcm = File(dir, "input.f32")
+            val decodedMark = File(dir, "input.ok")
+            if (!decodedMark.exists()) {
+                notify(notifId, title, ctx.getString(R.string.vocal_step_read), 0f)
+                val ok = withContext(Dispatchers.IO) {
+                    PcmTools.decodeToStereo44k(File(video.localPath), pcm) { p ->
+                        notify(notifId, title, ctx.getString(R.string.vocal_step_read), p)
+                    }
+                }
+                if (!ok) return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_no_audio))
+                decodedMark.createNewFile()
+            }
+            val input = FloatStereoFile(pcm)
+            val frames = input.frames
+            if (frames == 0L) return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_no_audio))
+
+            // 3) Separate, chunk by chunk, appending each result (resumable).
+            val voiceFile = File(dir, "voice.f32")
+            val chunkBytes = MdxSeparator.GEN * 8L
+            val done = (voiceFile.length() / chunkBytes).toInt()
+            if (voiceFile.length() != done * chunkBytes) RandomAccessFile(voiceFile, "rw").use { it.setLength(done * chunkBytes) }
+            OnnxSpectrumModel(VocalModelStore.file(ctx)).use { model ->
+                val sep = MdxSeparator(model)
+                val count = sep.chunkCount(frames)
+                FloatStereoWriter(voiceFile, append = true).use { out ->
+                    for (k in done until count) {
+                        coroutineContext.ensureActive()
+                        notify(notifId, title, ctx.getString(R.string.vocal_step_separate), k.toFloat() / count)
+                        setProgress(workDataOf(KEY_PROGRESS to k * 100 / count))
+                        val part = sep.separateChunk(input::read, frames, k)
+                        out.write(part)
+                    }
+                }
+            }
+
+            // 4) Save: level the voice, encode AAC, add it to the library.
+            notify(notifId, title, ctx.getString(R.string.vocal_step_save), 1f)
+            val voice = FloatStereoFile(voiceFile, maxFrames = frames)
+            val peak = PcmTools.peak(voice)
+            if (peak < 1e-4f) return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_no_voice))
+            val gain = (0.89f / peak).coerceAtMost(4f) // to -1 dBFS, at most +12 dB
+            val outFile = storageManager.newVideoFile("m4a")
+            withContext(Dispatchers.IO) { PcmTools.encodeAac(voice, outFile, gain) }
+            val finalFile = boost(outFile)
+            val thumb = video.thumbnailPath?.let { src ->
+                runCatching {
+                    val t = storageManager.newThumbnailFile()
+                    File(src).copyTo(t, overwrite = true); t.absolutePath
+                }.getOrNull()
+            }
+            val durationMs = frames * 1000 / MdxSeparator.SAMPLE_RATE
+            videoDao.insert(
+                VideoEntity(
+                    title = "$title ${ctx.getString(R.string.vocal_title_suffix)}",
+                    description = video.description,
+                    thumbnailPath = thumb,
+                    localPath = finalFile.absolutePath,
+                    source = video.source,
+                    mediaType = com.myvideolibrary.app.data.model.MediaType.AUDIO.id,
+                    sourceUrl = video.sourceUrl,
+                    duration = durationMs,
+                    fileSize = finalFile.length(),
+                    category = video.category,
+                    folderId = video.folderId,
+                    tags = video.tags,
+                    createdDate = System.currentTimeMillis(),
+                    contentHash = "${finalFile.length()}_$durationMs"
+                )
+            )
+            dir.deleteRecursively()
+            done(notifId, title, ctx.getString(R.string.vocal_done))
+            com.myvideolibrary.app.data.backup.AutoBackupManager.scheduleSoon(ctx)
+            Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // stopped by Android: the next run resumes from the saved chunks
+        } catch (e: Exception) {
+            android.util.Log.e(TAG, "voice isolation failed", e)
+            if (runAttemptCount < 2 && e is java.io.IOException) Result.retry()
+            else fail(notifId, title, dir, e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** Same "louder, still clean" treatment as downloads, per the user's setting. */
+    private suspend fun boost(file: File): File {
+        val level = com.myvideolibrary.app.audio.AudioBoostSettings.level(ctx)
+        if (level == com.myvideolibrary.app.audio.BoostLevel.OFF) return file
+        val tmp = File(file.parentFile, file.nameWithoutExtension + ".boost.m4a")
+        val r = runCatching { com.myvideolibrary.app.audio.AudioBooster.boost(ctx, file, tmp, level) }.getOrNull()
+        return if (r is com.myvideolibrary.app.audio.AudioBooster.Result.Boosted && tmp.length() > 0) {
+            file.delete()
+            if (tmp.renameTo(file)) file else tmp
+        } else { tmp.delete(); file }
+    }
+
+    private fun fail(notifId: Int, title: String, dir: File, why: String): Result {
+        dir.deleteRecursively()
+        done(notifId, title, ctx.getString(R.string.vocal_failed, why))
+        return Result.failure()
+    }
+
+    private fun channel() {
+        if (Build.VERSION.SDK_INT >= 26 && notifications.getNotificationChannel(CHANNEL) == null) {
+            notifications.createNotificationChannel(
+                NotificationChannel(CHANNEL, ctx.getString(R.string.vocal_isolate), NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private var lastNotify = 0L
+    private fun notify(id: Int, title: String, step: String, p: Float) {
+        val now = System.currentTimeMillis()
+        if (now - lastNotify < 700 && p in 0.001f..0.999f) return
+        lastNotify = now
+        runCatching {
+            channel()
+            notifications.notify(id, NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(ctx.getString(R.string.vocal_isolate) + " · " + title)
+                .setContentText(step)
+                .setProgress(100, (p * 100).toInt(), false)
+                .setOngoing(true).setOnlyAlertOnce(true).build())
+        }
+    }
+
+    private fun done(id: Int, title: String, text: String) {
+        runCatching {
+            channel()
+            notifications.notify(id, NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(ctx.getString(R.string.vocal_isolate) + " · " + title)
+                .setContentText(text)
+                .setAutoCancel(true).build())
+        }
+    }
+
+    companion object {
+        private const val TAG = "VocalIsolation"
+        const val KEY_VIDEO_ID = "video_id"
+        const val KEY_PROGRESS = "progress"
+        private const val CHANNEL = "voice_isolation"
+        private const val NOTIF_BASE = 700_000
+
+        fun workName(videoId: Long) = "vocal_$videoId"
+
+        fun start(context: Context, videoId: Long) {
+            val req = OneTimeWorkRequestBuilder<VocalIsolationWorker>()
+                .setInputData(workDataOf(KEY_VIDEO_ID to videoId))
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(workName(videoId), ExistingWorkPolicy.KEEP, req)
+        }
+    }
+}
+
+/** ONNX Runtime session for the MDX-Net model. */
+class OnnxSpectrumModel(modelFile: File) : SpectrumModel, AutoCloseable {
+    private val env = ai.onnxruntime.OrtEnvironment.getEnvironment()
+    private val session = env.createSession(
+        modelFile.absolutePath,
+        ai.onnxruntime.OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+            setOptimizationLevel(ai.onnxruntime.OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+    )
+    private val name = session.inputNames.first()
+    private val shape = longArrayOf(1, 4, MdxSeparator.DIM_F.toLong(), MdxSeparator.DIM_T.toLong())
+
+    override fun run(input: FloatArray): FloatArray =
+        ai.onnxruntime.OnnxTensor.createTensor(env, java.nio.FloatBuffer.wrap(input), shape).use { t ->
+            session.run(mapOf(name to t)).use { r ->
+                val fb = (r[0] as ai.onnxruntime.OnnxTensor).floatBuffer
+                FloatArray(fb.remaining()).also { fb.get(it) }
+            }
+        }
+
+    override fun close() = session.close()
+}

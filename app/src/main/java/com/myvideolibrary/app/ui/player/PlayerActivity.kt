@@ -282,6 +282,7 @@ class PlayerActivity : AppCompatActivity() {
             isChecked = backgroundPlayback
         }
         if (supportsPip() && !isAudioTrack) m.add(0, 4, 9, getString(R.string.cd_pip))
+        if (videoId > 0) m.add(0, 13, 10, getString(R.string.vocal_isolate))
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> { toggleRotationLock(); true }
@@ -308,10 +309,28 @@ class PlayerActivity : AppCompatActivity() {
                 10 -> { showSleepTimerMenu(anchor); true }
                 11 -> { toggleLoop(); true }
                 12 -> { captureFrame(); true }
+                13 -> { confirmVocalIsolation(); true }
                 else -> false
             }
         }
         popup.show()
+    }
+
+    /** «عزل الصوت»: keep only the human voice of this clip, as a new audio item. */
+    private fun confirmVocalIsolation() {
+        val id = videoId.takeIf { it > 0 } ?: return
+        val firstTime = !com.myvideolibrary.app.audio.vocal.VocalModelStore.isReady(this)
+        val msg = getString(R.string.vocal_confirm) +
+            (if (firstTime) "\n\n" + getString(R.string.vocal_confirm_first_time) else "")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.vocal_isolate)
+            .setMessage(msg)
+            .setPositiveButton(R.string.vocal_start) { _, _ ->
+                com.myvideolibrary.app.audio.vocal.VocalIsolationWorker.start(this, id)
+                android.widget.Toast.makeText(this, R.string.vocal_started, android.widget.Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     // ---- Loop / sleep timer / frame capture ----
