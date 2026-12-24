@@ -391,6 +391,19 @@ class PlayerActivity : AppCompatActivity() {
                         if (newId > 0) done.setPositiveButton(R.string.vocal_play_new) { _, _ ->
                             startActivity(intent(this@PlayerActivity, newId))
                         }
+                        done.setNeutralButton(R.string.vocal_show_in_library) { _, _ ->
+                            startActivity(
+                                android.content.Intent(
+                                    this@PlayerActivity,
+                                    com.myvideolibrary.app.ui.main.MainActivity::class.java
+                                ).addFlags(
+                                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                ).putExtra(
+                                    com.myvideolibrary.app.ui.main.MainActivity.EXTRA_SHOW_IN_LIBRARY, true
+                                )
+                            )
+                        }
                         done.show()
                     }
                     androidx.work.WorkInfo.State.FAILED, androidx.work.WorkInfo.State.CANCELLED -> {
