@@ -34,7 +34,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private val restorePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { promptRestorePassword(it) } }
+    ) { uri -> uri?.let { inspectRestore(it, null) } }
 
     /** Picks the external folder that automatic backups are written to. */
     private val backupFolderPicker = registerForActivityResult(
@@ -556,6 +556,47 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * Plain backups are inspected and previewed directly; a password is
+     * asked only when inspection proves the file is encrypted.
+     */
+    private fun inspectRestore(uri: Uri, password: String?) {
+        viewModel.inspectRestore(
+            uri = uri,
+            password = password,
+            onReady = { diff -> confirmRestore(uri, password, diff) },
+            onPasswordRequired = { promptRestorePassword(uri) }
+        )
+    }
+
+    private fun confirmRestore(
+        uri: Uri,
+        password: String?,
+        diff: com.myvideolibrary.app.data.backup.BackupDiff
+    ) {
+        val date = if (diff.backupCreatedAt > 0) {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(diff.backupCreatedAt))
+        } else "—"
+        val message = "تاريخ النسخة: $date\n" +
+            "في النسخة: ${diff.backup.videos} فيديو، ${diff.backup.folders} مجلد، " +
+            "${diff.backup.playlists} قائمة\n" +
+            "الحالية: ${diff.current.videos} فيديو، ${diff.current.folders} مجلد، " +
+            "${diff.current.playlists} قائمة\n" +
+            "جديد سيُضاف: ${diff.newVideos} فيديو، ${diff.newFolders} مجلد، " +
+            "${diff.newPlaylists} قائمة\n" +
+            "موجود أصلًا ولن يتضاعف: ${diff.alreadyPresentVideos} فيديو\n" +
+            "ستُؤخذ نسخة «قبل الاستعادة» مؤرخة أولًا، ولن تُحذف بيانات حالية."
+        AlertDialog.Builder(this)
+            .setTitle(R.string.restore_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.restore) { _, _ ->
+                viewModel.restore(uri, password)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     private fun promptRestorePassword(uri: Uri) {
         val input = passwordField()
         AlertDialog.Builder(this)
@@ -563,7 +604,7 @@ class SettingsActivity : AppCompatActivity() {
             .setMessage(R.string.restore_message)
             .setView(input)
             .setPositiveButton(R.string.restore) { _, _ ->
-                viewModel.restore(uri, input.text.toString())
+                inspectRestore(uri, input.text.toString())
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
