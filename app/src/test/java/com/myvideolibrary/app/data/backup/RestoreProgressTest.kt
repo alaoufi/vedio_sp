@@ -31,6 +31,31 @@ class RestoreProgressTest {
     }
 
     @Test
+    fun `counter shows destination current item number and sizes`() {
+        val text = BackupProgress(
+            "export",
+            completedBytes = 50, totalBytes = 200,
+            completedItems = 2, totalItems = 197,
+            destinationLabel = "Backup/mvl_manual.mvlbak",
+            currentName = "clip.mp4", currentItemNumber = 3,
+            currentCompletedBytes = 25, currentTotalBytes = 100
+        ).counterText { "$it B" }
+        assertTrue(text.contains("مكان الحفظ: Backup/mvl_manual.mvlbak"))
+        assertTrue(text.contains("الآن: clip.mp4 (رقم 3 من 197)"))
+        assertTrue(text.contains("حجم الحالي: 25 B من 100 B"))
+        assertTrue(text.contains("العدد: 2 من 197"))
+        assertTrue(text.contains("الحجم الإجمالي: 50 B من 200 B"))
+        val restore = RestoreUiProgress(
+            completed = 2, total = 197,
+            destinationLabel = "مكتبة التطبيق الداخلية",
+            currentName = "clip.mp4", currentItemNumber = 3,
+            currentTotalBytes = 100
+        )
+        assertTrue(restore.counterText.contains("مكان الحفظ: مكتبة التطبيق الداخلية"))
+        assertTrue(restore.counterText.contains("الآن: clip.mp4"))
+    }
+
+    @Test
     fun `same content yields same dedupe keys on a repeated restore`() {
         val first = restoreDedupeKeys(video("/v/1.mp4", "abc"), "deadbeef")
         val second = restoreDedupeKeys(video("/other/1.mp4", "abc"), "deadbeef")
