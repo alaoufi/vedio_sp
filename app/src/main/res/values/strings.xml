@@ -708,4 +708,6 @@
     <string name="vocal_background">Continue in background</string>
     <string name="vocal_done_named">Done. The original is unchanged; a new clip without music was added:\n«%1$s»</string>
     <string name="vocal_play_new">Play it</string>
+    <string name="vocal_show_in_library">Show in library</string>
+    <string name="vocal_not_in_library">The isolated clip could not be added to the library</string>
 </resources>
