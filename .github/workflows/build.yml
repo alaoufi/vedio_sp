@@ -28,6 +28,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 11076708
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
@@ -62,5 +64,5 @@ jobs:
           name: My Video Library — v1.0.${{ github.run_number }}
           body: |
             Version 1.0.${{ github.run_number }} (debug), rebuilt automatically on each push.
-            Direct link: https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb.apk
+            Direct link: https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb_trial.apk
           files: app/build/outputs/apk/debug/*.apk
