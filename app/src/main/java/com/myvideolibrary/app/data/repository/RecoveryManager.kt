@@ -160,6 +160,52 @@ class RecoveryManager @Inject constructor(
         )
     }
 
+    /**
+     * Re-adds voice-isolated clips whose file was saved but whose library row
+     * never landed (process killed in between): the worker leaves a
+     * ".voiceonly" marker with the title beside the file until the row is
+     * verified. Runs on every library open; normally finds nothing.
+     */
+    suspend fun recoverVoiceOnlyMarkers(): Int = withContext(Dispatchers.IO) {
+        var added = 0
+        val knownPaths = videoDao.getAllOnce().map { it.localPath }.toHashSet()
+        for (dir in storageManager.existingMediaDirs()) {
+            val markers = dir.listFiles { f -> f.name.endsWith(MARKER_SUFFIX) } ?: continue
+            for (marker in markers) {
+                val media = File(marker.absolutePath.removeSuffix(MARKER_SUFFIX))
+                if (!media.isFile || media.length() == 0L) { marker.delete(); continue }
+                if (media.absolutePath in knownPaths) { marker.delete(); continue }
+                val type = mediaType(media.name) ?: continue
+                val title = runCatching { marker.readText().trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() } ?: "صوت فقط"
+                val meta = runCatching { thumbnailGenerator.readMetadata(media.absolutePath) }.getOrNull()
+                val now = System.currentTimeMillis()
+                val entity = VideoEntity(
+                    title = title,
+                    localPath = media.absolutePath,
+                    source = VideoSource.LOCAL_IMPORT.id,
+                    mediaType = type.id,
+                    thumbnailPath = if (type == MediaType.VIDEO)
+                        runCatching { thumbnailGenerator.generateThumbnail(media.absolutePath) }.getOrNull() else null,
+                    fileSize = media.length(),
+                    duration = meta?.durationMs ?: 0L,
+                    width = meta?.width ?: 0,
+                    height = meta?.height ?: 0,
+                    quality = meta?.qualityLabel,
+                    createdDate = now,
+                    lastPlayedDate = now,
+                    sortIndex = now,
+                    tags = com.myvideolibrary.app.util.VoiceOnlyMarker.TAG,
+                    contentHash = "${media.length()}_${meta?.durationMs ?: 0L}"
+                )
+                if (runCatching { videoDao.insert(entity) }.isSuccess) {
+                    added++; knownPaths.add(media.absolutePath); marker.delete()
+                }
+            }
+        }
+        added
+    }
+
     /** True when a full-size file is really an interrupted parallel download. */
     private fun isIncomplete(file: File): Boolean =
         File(file.absolutePath + PARTS_SUFFIX).exists()
@@ -174,5 +220,6 @@ class RecoveryManager @Inject constructor(
 
     private companion object {
         const val PARTS_SUFFIX = ".parts"
+        const val MARKER_SUFFIX = ".voiceonly"
     }
 }
