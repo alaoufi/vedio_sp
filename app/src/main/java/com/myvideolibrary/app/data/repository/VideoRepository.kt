@@ -14,6 +14,8 @@ interface VideoRepository {
 
     suspend fun getVideo(id: Long): VideoEntity?
 
+    suspend fun getAllVideos(): List<VideoEntity>
+
     suspend fun addVideo(video: VideoEntity): Long
 
     suspend fun addVideos(videos: List<VideoEntity>): List<Long>
