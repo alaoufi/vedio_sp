@@ -639,6 +639,9 @@ class SettingsActivity : AppCompatActivity() {
             "جديد سيُضاف: ${diff.newVideos} فيديو، ${diff.newFolders} مجلد، " +
             "${diff.newPlaylists} قائمة\n" +
             "موجود أصلًا ولن يتضاعف: ${diff.alreadyPresentVideos} فيديو\n" +
+            (if (diff.missingMediaVideos > 0)
+                "تنبيه: ${diff.missingMediaVideos} ملفًا غير داخل النسخة؛ ستبحث التجريبية عنها في مجلدات الجهاز المشتركة وتنسخها، وما كان في تخزين الأصلية الخاص لن يصل إلا بأرشيف كامل بالملفات.\n"
+            else "") +
             "ستُؤخذ نسخة «قبل الاستعادة» مؤرخة أولًا، ولن تُحذف بيانات حالية."
         AlertDialog.Builder(this)
             .setTitle(R.string.restore_title)
