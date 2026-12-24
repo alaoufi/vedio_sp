@@ -31,6 +31,8 @@ class VideoRepositoryImpl @Inject constructor(
 
     override suspend fun getVideo(id: Long): VideoEntity? = videoDao.getById(id)
 
+    override suspend fun getAllVideos(): List<VideoEntity> = videoDao.getAllOnce()
+
     override suspend fun addVideo(video: VideoEntity): Long = videoDao.insert(video)
 
     override suspend fun addVideos(videos: List<VideoEntity>): List<Long> =
