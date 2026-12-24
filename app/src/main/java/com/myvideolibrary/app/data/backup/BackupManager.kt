@@ -1085,16 +1085,11 @@ class BackupManager @Inject constructor(
                         skippedMissing++
                         continue
                     }
-                    if (!video.isLinkOnly && !hasMedia && prepared.plainZip == null &&
-                        !options.restoreMissingMediaAsLinkOnly
-                    ) {
-                        // Legacy backup: no media in the archive. Keep the row
-                        // only when its file already exists on this device.
-                        if (!File(video.localPath).isFile) {
-                            skippedMissing++
-                            continue
-                        }
-                    }
+                    // Legacy/original backup: metadata only, no media inside.
+                    // Keep the row; phase 4 locates the file on this device
+                    // (exact path, shared folders, MediaStore) and copies it
+                    // into trial storage, or counts it missing with a clear
+                    // reason instead of silently restoring an empty library.
                     toInsert += video
                 }
 
@@ -1132,11 +1127,24 @@ class BackupManager @Inject constructor(
                         }
                     }
                 } else {
-                    // Metadata-only backup: rows apply directly; count each.
+                    val located = mutableListOf<VideoEntity>()
                     for (video in toInsert) {
+                        if (video.isLinkOnly || File(video.localPath).isFile) {
+                            located += video
+                        } else {
+                            val dest = locateAndCopyMedia(video)
+                            if (dest != null) {
+                                copiedFiles += dest
+                                mediaDest[video.id] = dest
+                                located += video
+                            } else {
+                                skippedMissing++
+                            }
+                        }
                         processed++
                         emitProgress(processed, "restore", video.title)
                     }
+                    toInsert.clear(); toInsert += located
                 }
 
                 // 5) Apply all rows in one transaction.
@@ -1312,6 +1320,73 @@ class BackupManager @Inject constructor(
         } finally {
             synchronized(this) { restoring = false }
         }
+    }
+
+    /**
+     * Finds a metadata-only backup's media on this device and copies it into
+     * trial storage: shared public folders first, then MediaStore by name
+     * and size. Files private to the original app are unreachable under
+     * scoped storage; those return null and are counted missing so the UI
+     * can say so plainly and offer a full archive instead.
+     */
+    private fun locateAndCopyMedia(video: VideoEntity): File? {
+        val name = File(video.localPath).name
+        if (name.isBlank()) return null
+        val dest = File(storageManager.videosDir, "restored_" + name)
+        fun copyFrom(input: InputStream): File? = runCatching {
+            val tmp = File(dest.parentFile, dest.name + ".tmp-" + UUID.randomUUID())
+            input.use { ins -> FileOutputStream(tmp).use { ins.copyTo(it) } }
+            if (video.fileSize > 0 && tmp.length() != video.fileSize) {
+                tmp.delete(); return null
+            }
+            BackupArchive.fsync(tmp)
+            BackupArchive.atomicReplace(tmp, dest)
+            dest
+        }.getOrNull()
+
+        val roots = listOf(
+            android.os.Environment.DIRECTORY_DOWNLOADS,
+            android.os.Environment.DIRECTORY_MOVIES,
+            android.os.Environment.DIRECTORY_DCIM,
+            android.os.Environment.DIRECTORY_PICTURES,
+            android.os.Environment.DIRECTORY_DOCUMENTS
+        ).mapNotNull {
+            runCatching { android.os.Environment.getExternalStoragePublicDirectory(it) }
+                .getOrNull()
+        }
+        for (rootDir in roots) {
+            val found = runCatching {
+                rootDir.walkTopDown().maxDepth(4)
+                    .firstOrNull {
+                        it.isFile && it.name == name &&
+                            (video.fileSize <= 0 || it.length() == video.fileSize)
+                    }
+            }.getOrNull()
+            if (found != null) {
+                copyFrom(FileInputStream(found))?.let { return it }
+            }
+        }
+        // MediaStore (shared media the user granted this app access to).
+        runCatching {
+            val uri = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val projection = arrayOf(android.provider.MediaStore.Video.Media._ID)
+            val selection = android.provider.MediaStore.Video.Media.DISPLAY_NAME + "=?" +
+                if (video.fileSize > 0)
+                    " AND " + android.provider.MediaStore.Video.Media.SIZE + "=?"
+                else ""
+            val args = if (video.fileSize > 0)
+                arrayOf(name, video.fileSize.toString()) else arrayOf(name)
+            context.contentResolver.query(uri, projection, selection, args, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(0)
+                        val itemUri = android.content.ContentUris.withAppendedId(uri, id)
+                        context.contentResolver.openInputStream(itemUri)
+                            ?.let { copyFrom(it) }
+                    } else null
+                }
+        }.getOrNull()?.let { return it }
+        return null
     }
 
     /**
