@@ -16,12 +16,15 @@ import com.myvideolibrary.app.data.model.VideoSource
 import com.myvideolibrary.app.databinding.ActivityStatsBinding
 import com.myvideolibrary.app.util.Formatters
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** A read-only dashboard of library statistics. */
 @AndroidEntryPoint
 class StatsActivity : AppCompatActivity() {
+
+    @Inject lateinit var database: com.myvideolibrary.app.data.local.AppDatabase
 
     private lateinit var binding: ActivityStatsBinding
     private val viewModel: StatsViewModel by viewModels()
@@ -37,11 +40,62 @@ class StatsActivity : AppCompatActivity() {
         binding.tileDuration.label.setText(R.string.stat_duration)
         binding.tilePlays.label.setText(R.string.stat_plays)
 
+        binding.liveTestButton.setOnClickListener { showLiveTest() }
+        loadHealthCard()
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collectLatest { render(it) }
             }
         }
+    }
+
+    /** Health card: real counts/files/backup age, read-only. */
+    private fun loadHealthCard() {
+        lifecycleScope.launch {
+            runCatching {
+                val collector = com.myvideolibrary.app.data.health.LibraryHealthCollector(
+                    videoDao = database.videoDao(),
+                    counter = com.myvideolibrary.app.data.repository.LibraryCounter(
+                        database.libraryCountDao()
+                    ),
+                    lastBackupProvider = {
+                        java.io.File(filesDir, "backups")
+                            .listFiles()?.maxOfOrNull { it.lastModified() }
+                    }
+                )
+                collector.collect(com.myvideolibrary.app.data.repository.LibraryQuery())
+            }.onSuccess { report ->
+                LibraryHealthCard.bind(binding.healthContainer, report)
+            }
+        }
+    }
+
+    /**
+     * Live test entry point, visible in statistics. Phase 1 runs on a
+     * throwaway in-memory database and never touches the library. Phase 2
+     * stays gated: no replace-style restorer is wired, so the dialog
+     * explains that instead of risking the real library.
+     */
+    private fun showLiveTest() {
+        LibraryLiveTestDialog.show(
+            context = this,
+            scope = lifecycleScope,
+            isolatedStoreFactory = {
+                val mem = androidx.room.Room.inMemoryDatabaseBuilder(
+                    applicationContext,
+                    com.myvideolibrary.app.data.local.AppDatabase::class.java
+                ).allowMainThreadQueries().build()
+                com.myvideolibrary.app.data.health.DaoLibraryTestStore(
+                    mem.videoDao(), mem.libraryCountDao()
+                )
+            },
+            liveStore = com.myvideolibrary.app.data.health.DaoLibraryTestStore(
+                database.videoDao(), database.libraryCountDao()
+            ),
+            confirmedBackupProvider = { null },
+            restorer = null
+        )
     }
 
     private fun render(s: StatsUiState) {
