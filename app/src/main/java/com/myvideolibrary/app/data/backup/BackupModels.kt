@@ -197,8 +197,19 @@ data class BackupProgress(
     val phase: String,
     val completedBytes: Long = 0,
     val totalBytes: Long = 0,
-    val message: String = ""
-)
+    val message: String = "",
+    /** Items fully processed (inserted, already present, or skipped). */
+    val completedItems: Int = 0,
+    val totalItems: Int = 0,
+    /** Of [completedItems], how many already existed and were not duplicated. */
+    val alreadyPresentItems: Int = 0
+) {
+    val percent: Int get() = when {
+        totalItems > 0 -> (completedItems * 100 / totalItems).coerceIn(0, 100)
+        totalBytes > 0 -> (completedBytes * 100 / totalBytes).toInt().coerceIn(0, 100)
+        else -> 0
+    }
+}
 
 typealias BackupProgressCallback = (BackupProgress) -> Unit
 
