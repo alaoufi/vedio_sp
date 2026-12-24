@@ -63,6 +63,12 @@ class LibraryLiveTestRunnerTest {
                 SortOrder.DURATION_ASC -> compareBy { it.duration }
                 SortOrder.SIZE_DESC -> compareByDescending { it.fileSize }
                 SortOrder.SIZE_ASC -> compareBy { it.fileSize }
+                SortOrder.LAST_PLAYED_DESC -> compareByDescending {
+                    maxOf(it.lastPlayedDate ?: 0L, it.createdDate)
+                }
+                SortOrder.CUSTOM -> compareByDescending {
+                    if (it.sortIndex == 0L) it.createdDate else it.sortIndex
+                }
                 SortOrder.CATEGORY_ASC -> compareBy(
                     { it.category.isNullOrBlank() },
                     { it.category?.lowercase() ?: "" },
