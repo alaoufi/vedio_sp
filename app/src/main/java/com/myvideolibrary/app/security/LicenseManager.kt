@@ -72,11 +72,12 @@ class LicenseManager @Inject constructor(
         return if (eff < expiry) State.ACTIVE else State.EXPIRED
     }
 
-    /** True when the user must activate before using the app. */
-    fun needsActivation(): Boolean = when (state()) {
-        State.ACTIVE, State.DISABLED -> false
-        State.NONE, State.EXPIRED -> true
-    }
+    /**
+     * Trial build: activation NEVER gates access to the user's library, backups
+     * or settings. Losing an activation record must not lock anyone out of
+     * their own data.
+     */
+    fun needsActivation(): Boolean = false
 
     /** Days left for a time-limited licence, or null when permanent/none. */
     fun daysLeft(): Int? {

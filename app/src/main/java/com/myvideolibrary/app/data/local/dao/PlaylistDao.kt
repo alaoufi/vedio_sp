@@ -54,4 +54,15 @@ interface PlaylistDao {
             "WHERE pv.playlist_id = :playlistId ORDER BY pv.position ASC"
     )
     suspend fun videoIds(playlistId: Long): List<Long>
+
+    /** All playlists in one shot (used by backup export/diff). */
+    @Query("SELECT * FROM playlists ORDER BY created_date ASC")
+    suspend fun getAllOnce(): List<PlaylistEntity>
+
+    /** All playlist memberships in one shot (used by backup export/diff). */
+    @Query(
+        "SELECT * FROM playlist_videos " +
+            "ORDER BY playlist_id ASC, position ASC"
+    )
+    suspend fun getAllMembershipsOnce(): List<PlaylistVideoEntity>
 }

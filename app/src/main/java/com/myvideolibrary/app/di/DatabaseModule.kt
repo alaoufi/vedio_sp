@@ -88,4 +88,8 @@ object DatabaseModule {
     @Provides
     fun provideSavedSearchDao(db: AppDatabase): com.myvideolibrary.app.data.local.dao.SavedSearchDao =
         db.savedSearchDao()
+
+    @Provides
+    fun provideLibraryCountDao(db: AppDatabase): com.myvideolibrary.app.data.local.dao.LibraryCountDao =
+        db.libraryCountDao()
 }

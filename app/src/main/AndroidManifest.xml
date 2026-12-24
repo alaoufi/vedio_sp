@@ -232,6 +232,10 @@
                 android:value="true" />
         </service>
 
+            <service
+            android:name=".compress.BatchCompressService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

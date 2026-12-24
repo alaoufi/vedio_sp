@@ -55,4 +55,8 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE status = :status")
     suspend fun clearByStatus(status: String)
+
+    /** All downloads in one shot (used by backup export/diff). */
+    @Query("SELECT * FROM downloads ORDER BY download_date ASC")
+    suspend fun getAllOnce(): List<DownloadEntity>
 }

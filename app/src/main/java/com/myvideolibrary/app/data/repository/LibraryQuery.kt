@@ -7,24 +7,45 @@ import com.myvideolibrary.app.data.model.SourceFilter
 import com.myvideolibrary.app.data.model.VideoSource
 
 /**
- * Immutable description of the current library filter + sort. Converted to a
- * parameterised SQL statement for the Paging [RawQuery][androidx.room.RawQuery].
+ * Immutable description of the current library filter + sort.
+ *
+ * ONE where-clause builder ([whereClause]) feeds every derived query — the
+ * paged list ([toSupportQuery]), the count ([toCountQuery]), the filtered
+ * size ([toFilteredSizeQuery]) and the id list ([toIdsQuery]) — with the
+ * identical SQL text and identical bound arguments. That is the guarantee
+ * that a card/badge count can never disagree with the list it opens: there
+ * is no second, hand-maintained copy of the filter conditions anywhere.
+ * Never add a filter to one query only; add it to [whereClause].
+ *
+ * Search, category and tag matching are Arabic-normalised on BOTH sides via
+ * [ArabicSearchNormalizer] (hamza/teh-marbuta/diacritics/whitespace), and
+ * LIKE metacharacters in user input (`%`, `_`, `\`) are escaped so they
+ * match literally.
  */
 data class LibraryQuery(
     val search: String? = null,
     val folderId: Long? = null,
+    /** Only videos with no folder. Mutually exclusive with [folderId]. */
+    val noFolderOnly: Boolean = false,
     val favoritesOnly: Boolean = false,
     /** Show only videos in any of these categories; empty means all categories. */
     val categories: Set<String> = emptySet(),
+    /** Only uncategorised videos. Mutually exclusive with [categories]. */
+    val uncategorizedOnly: Boolean = false,
     /**
      * Categories hidden or password-protected: their videos are excluded from the
      * general view. Ignored when [categories] explicitly selects a category, so a
      * hidden/locked category can still be opened deliberately.
      */
     val excludedCategories: Set<String> = emptySet(),
-    /** Show videos from any of these sources; empty means all sources. */
+    /** Show videos from any of these sources; empty (or ALL) means all sources. */
     val sourceFilters: Set<SourceFilter> = emptySet(),
-    /** When true show only locked (protected) videos; when false hide them. */
+    /**
+     * Kept for source compatibility with existing callers/saved searches.
+     * Deliberately NOT a filter: privacy is per-category, so `is_locked`
+     * does not hide videos from the library (previous behaviour, preserved).
+     * The count query ignores it too, exactly like the list.
+     */
     val protectedOnly: Boolean = false,
     /** Any of "video"/"audio"/"image"; empty means all types. */
     val mediaTypes: Set<String> = emptySet(),
@@ -32,55 +53,116 @@ data class LibraryQuery(
     val tags: Set<String> = emptySet(),
     val sortOrder: SortOrder = SortOrder.DATE_ADDED_DESC
 ) {
+    init {
+        require(folderId == null || !noFolderOnly) {
+            "folderId and noFolderOnly are mutually exclusive"
+        }
+        require(categories.isEmpty() || !uncategorizedOnly) {
+            "categories and uncategorizedOnly are mutually exclusive"
+        }
+    }
 
-    /** Builds a safe, parameter-bound query for [VideoDao.pagingSource]. */
-    fun toSupportQuery(): SupportSQLiteQuery {
+    /** The shared WHERE sql (starting with "WHERE") and its bound arguments. */
+    data class WhereClause(val sql: String, val args: List<Any>)
+
+    /**
+     * Builds the filter conditions once. Every query in this class embeds
+     * this exact text with these exact arguments.
+     */
+    fun whereClause(): WhereClause {
         val args = mutableListOf<Any>()
         val where = StringBuilder("WHERE 1 = 1")
 
-        search?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            where.append(" AND (title LIKE ? OR description LIKE ? OR tags LIKE ?)")
-            val like = "%$it%"
-            args.add(like); args.add(like); args.add(like)
+        // Arabic-normalised, LIKE-escaped substring search over title,
+        // description and tags. A term that normalises to nothing (only
+        // diacritics/spaces) is no filter at all.
+        ArabicSearchNormalizer.containsPattern(search)?.let { pattern ->
+            val title = ArabicSearchNormalizer.sqlNormalizedExpression("title")
+            val description = ArabicSearchNormalizer.sqlNormalizedExpression("description")
+            val tagsExpr = ArabicSearchNormalizer.sqlNormalizedExpression("tags")
+            where.append(
+                " AND ($title LIKE ? ESCAPE '\\'" +
+                    " OR $description LIKE ? ESCAPE '\\'" +
+                    " OR $tagsExpr LIKE ? ESCAPE '\\')"
+            )
+            args.add(pattern); args.add(pattern); args.add(pattern)
         }
         folderId?.let {
             where.append(" AND folder_id = ?")
             args.add(it)
         }
+        if (noFolderOnly) {
+            where.append(" AND folder_id IS NULL")
+        }
         if (favoritesOnly) {
             where.append(" AND is_favorite = 1")
         }
-        // The old per-video "private" bucket was removed: privacy is now per-category,
-        // so is_locked is no longer used to filter — every video shows in the library.
+        // Category matching is normalised on both sides (trim, hamza/teh
+        // variants, ASCII case) for BOTH the included and the excluded set,
+        // so a hidden category cannot leak back through a spelling variant
+        // and a selected category matches its stored variants.
+        val categoryExpr = ArabicSearchNormalizer.sqlNormalizedExpression("category")
         if (categories.isNotEmpty()) {
-            val placeholders = categories.joinToString(", ") { "?" }
-            where.append(" AND category IN ($placeholders)")
-            categories.forEach { args.add(it) }
-        } else if (excludedCategories.isNotEmpty()) {
-            // General view: drop videos in hidden/locked categories (keep uncategorised).
-            val placeholders = excludedCategories.joinToString(", ") { "?" }
-            where.append(
-                " AND (category IS NULL OR TRIM(category) COLLATE NOCASE NOT IN ($placeholders))"
-            )
-            excludedCategories.forEach { args.add(it.trim()) }
-        }
-        if (mediaTypes.isNotEmpty()) {
-            val placeholders = mediaTypes.joinToString(", ") { "?" }
-            where.append(" AND media_type IN ($placeholders)")
-            mediaTypes.forEach { args.add(it) }
-        }
-        // Tags are stored comma-joined; wrap the column in commas and match a whole
-        // tag so "kids" never matches "kids-party". OR the chosen tags together.
-        val cleanTags = tags.map { it.trim() }.filter { it.isNotEmpty() }
-        if (cleanTags.isNotEmpty()) {
-            val clauses = cleanTags.joinToString(" OR ") {
-                "(',' || tags || ',') LIKE ?"
+            val normalized = categories
+                .map { ArabicSearchNormalizer.normalize(it) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (normalized.isNotEmpty()) {
+                val placeholders = normalized.joinToString(", ") { "?" }
+                where.append(" AND $categoryExpr IN ($placeholders)")
+                normalized.forEach { args.add(it) }
             }
-            where.append(" AND ($clauses)")
-            cleanTags.forEach { args.add("%,$it,%") }
+        } else {
+            if (uncategorizedOnly) {
+                where.append(" AND (category IS NULL OR TRIM(category) = '')")
+            }
+            val excluded = excludedCategories
+                .map { ArabicSearchNormalizer.normalize(it) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (excluded.isNotEmpty()) {
+                // General view: drop videos in hidden/locked categories
+                // (keep uncategorised ones).
+                val placeholders = excluded.joinToString(", ") { "?" }
+                where.append(
+                    " AND (category IS NULL OR TRIM(category) = ''" +
+                        " OR $categoryExpr NOT IN ($placeholders))"
+                )
+                excluded.forEach { args.add(it) }
+            }
         }
-        // Multi-select source: OR the chosen buckets together. Empty = all sources.
-        if (sourceFilters.isNotEmpty()) {
+        val cleanMediaTypes = mediaTypes
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (cleanMediaTypes.isNotEmpty()) {
+            val placeholders = cleanMediaTypes.joinToString(", ") { "?" }
+            where.append(" AND media_type IN ($placeholders)")
+            cleanMediaTypes.forEach { args.add(it) }
+        }
+        // Tags are stored comma-joined; wrap the column in commas and match a
+        // whole normalised tag so "kids" never matches "kids-party" and
+        // "عائلة" matches a stored "عائله". LIKE metacharacters in the tag
+        // itself are escaped. OR the chosen tags together.
+        val cleanTags = tags
+            .map { ArabicSearchNormalizer.normalize(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (cleanTags.isNotEmpty()) {
+            // Also drop spaces hugging the commas, so a stored "a, b" still
+            // matches the whole tag "b".
+            val normalizedWrapped = ArabicSearchNormalizer
+                .sqlNormalizedExpression("(',' || COALESCE(tags, '') || ',')")
+            val wrapped = "REPLACE(REPLACE($normalizedWrapped, ', ', ','), ' ,', ',')"
+            val clauses = cleanTags.joinToString(" OR ") { "$wrapped LIKE ? ESCAPE '\\'" }
+            where.append(" AND ($clauses)")
+            cleanTags.forEach {
+                args.add("%," + ArabicSearchNormalizer.escapeLike(it) + ",%")
+            }
+        }
+        // Multi-select source: OR the chosen buckets together. Empty or ALL
+        // means all sources.
+        if (sourceFilters.isNotEmpty() && SourceFilter.ALL !in sourceFilters) {
             val clauses = mutableListOf<String>()
             if (SourceFilter.TIKTOK in sourceFilters) {
                 clauses.add("source = ?"); args.add(VideoSource.TIKTOK.id)
@@ -97,22 +179,69 @@ data class LibraryQuery(
             }
         }
 
-        val orderBy = when (sortOrder) {
-            SortOrder.NAME_ASC -> "ORDER BY title COLLATE NOCASE ASC"
-            SortOrder.NAME_DESC -> "ORDER BY title COLLATE NOCASE DESC"
-            SortOrder.DATE_ADDED_DESC -> "ORDER BY created_date DESC"
-            SortOrder.DATE_ADDED_ASC -> "ORDER BY created_date ASC"
-            SortOrder.DURATION_DESC -> "ORDER BY duration DESC"
-            SortOrder.DURATION_ASC -> "ORDER BY duration ASC"
-            SortOrder.SIZE_DESC -> "ORDER BY file_size DESC"
-            SortOrder.SIZE_ASC -> "ORDER BY file_size ASC"
+        return WhereClause(where.toString(), args.toList())
+    }
+
+    /**
+     * ORDER BY with a deterministic tie-breaker: `id ASC` is always the last
+     * key, so equal titles/dates/durations/sizes have one stable order and
+     * paging can neither repeat nor skip a row between pages.
+     */
+    private fun orderBy(): String {
+        val primary = when (sortOrder) {
+            SortOrder.NAME_ASC -> "title COLLATE NOCASE ASC"
+            SortOrder.NAME_DESC -> "title COLLATE NOCASE DESC"
+            SortOrder.DATE_ADDED_DESC -> "created_date DESC"
+            SortOrder.DATE_ADDED_ASC -> "created_date ASC"
+            SortOrder.DURATION_DESC -> "duration DESC"
+            SortOrder.DURATION_ASC -> "duration ASC"
+            SortOrder.SIZE_DESC -> "file_size DESC"
+            SortOrder.SIZE_ASC -> "file_size ASC"
             // Group by category (uncategorised last), then title within each group.
             SortOrder.CATEGORY_ASC ->
-                "ORDER BY (category IS NULL OR TRIM(category) = '') ASC, " +
+                "(category IS NULL OR TRIM(category) = '') ASC, " +
                     "category COLLATE NOCASE ASC, title COLLATE NOCASE ASC"
         }
+        return "ORDER BY $primary, id ASC"
+    }
 
-        val sql = "SELECT * FROM videos $where $orderBy"
-        return SimpleSQLiteQuery(sql, args.toTypedArray())
+    /** Builds a safe, parameter-bound query for [VideoDao.pagingSource]. */
+    fun toSupportQuery(): SupportSQLiteQuery {
+        val where = whereClause()
+        return SimpleSQLiteQuery(
+            "SELECT * FROM videos ${where.sql} ${orderBy()}",
+            where.args.toTypedArray()
+        )
+    }
+
+    /**
+     * Count of exactly the rows [toSupportQuery] lists: same WHERE text,
+     * same arguments, no ORDER BY. Use this for every card/badge/header
+     * number that describes a filtered list.
+     */
+    fun toCountQuery(): SupportSQLiteQuery {
+        val where = whereClause()
+        return SimpleSQLiteQuery(
+            "SELECT COUNT(*) FROM videos ${where.sql}",
+            where.args.toTypedArray()
+        )
+    }
+
+    /** Total file size of exactly the rows [toSupportQuery] lists. */
+    fun toFilteredSizeQuery(): SupportSQLiteQuery {
+        val where = whereClause()
+        return SimpleSQLiteQuery(
+            "SELECT COALESCE(SUM(file_size), 0) FROM videos ${where.sql}",
+            where.args.toTypedArray()
+        )
+    }
+
+    /** Ids of exactly the rows [toSupportQuery] lists, in list order. */
+    fun toIdsQuery(): SupportSQLiteQuery {
+        val where = whereClause()
+        return SimpleSQLiteQuery(
+            "SELECT id FROM videos ${where.sql} ${orderBy()}",
+            where.args.toTypedArray()
+        )
     }
 }
