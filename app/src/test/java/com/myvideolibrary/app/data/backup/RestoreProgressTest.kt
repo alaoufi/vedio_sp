@@ -9,7 +9,7 @@ import org.junit.Test
 class RestoreProgressTest {
 
     private fun video(path: String, hash: String? = null, size: Long = 10) = VideoEntity(
-        id = 1, title = "a", localPath = path, source = "tiktok", fileSize = size, contentHash = hash
+        id = 1, title = "a", localPath = path, source = "tiktok", createdDate = 1, fileSize = size, contentHash = hash
     )
 
     @Test
