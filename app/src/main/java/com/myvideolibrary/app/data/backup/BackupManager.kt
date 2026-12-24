@@ -138,7 +138,13 @@ class BackupManager @Inject constructor(
             val tmp = File(dest.parentFile, dest.name + ".tmp-" + UUID.randomUUID())
             try {
                 val manifest = FileOutputStream(tmp).use { out ->
-                    writeArchive(out, password, kind, onProgress)
+                    writeArchive(out, password, kind, onProgress?.let { callback ->
+                        { p: BackupProgress ->
+                            callback(p.copy(
+                                destinationLabel = "داخل التطبيق/${dest.name}"
+                            ))
+                        }
+                    })
                 }
                 BackupArchive.fsync(tmp)
                 BackupArchive.atomicReplace(tmp, dest)
@@ -166,7 +172,17 @@ class BackupManager @Inject constructor(
                 context.contentResolver.openOutputStream(uri, "wt")
             }.getOrNull() ?: context.contentResolver.openOutputStream(uri, "w")
                 ?: throw BackupException("Cannot open backup destination")
-            out.use { writeArchive(it, password, kind, onProgress) }
+            val label = runCatching {
+                androidx.documentfile.provider.DocumentFile
+                    .fromSingleUri(context, uri)?.name
+            }.getOrNull() ?: uri.lastPathSegment ?: "المجلد المختار"
+            out.use {
+                writeArchive(it, password, kind, onProgress?.let { callback ->
+                    { p: BackupProgress ->
+                        callback(p.copy(destinationLabel = label))
+                    }
+                })
+            }
         }
     }
 
@@ -178,7 +194,17 @@ class BackupManager @Inject constructor(
         onProgress: BackupProgressCallback? = null
     ): BackupManifest = withContext(Dispatchers.IO) {
         exportMutex.withLock {
-            out.use { writeArchive(it, password, kind, onProgress) }
+            val label = runCatching {
+                androidx.documentfile.provider.DocumentFile
+                    .fromSingleUri(context, uri)?.name
+            }.getOrNull() ?: uri.lastPathSegment ?: "المجلد المختار"
+            out.use {
+                writeArchive(it, password, kind, onProgress?.let { callback ->
+                    { p: BackupProgress ->
+                        callback(p.copy(destinationLabel = label))
+                    }
+                })
+            }
         }
     }
 
@@ -311,7 +337,15 @@ class BackupManager @Inject constructor(
                                         "export", baseBytes + copied,
                                         approxTotal, video.title,
                                         completedItems = doneItems,
-                                        totalItems = data.videos.size
+                                        totalItems = data.videos.size,
+                                        currentName = video.localPath
+                                            ?.substringAfterLast('/')
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: video.title,
+                                        currentItemNumber = doneItems + 1,
+                                        currentCompletedBytes = copied,
+                                        currentTotalBytes = video.fileSize
+                                            .coerceAtLeast(copied)
                                     )
                                 )
                             }
@@ -347,7 +381,11 @@ class BackupManager @Inject constructor(
                 onProgress?.invoke(
                     BackupProgress(
                         "export", doneBytes, approxTotal, video.title,
-                        completedItems = doneItems, totalItems = data.videos.size
+                        completedItems = doneItems, totalItems = data.videos.size,
+                        currentName = video.title,
+                        currentItemNumber = doneItems,
+                        currentCompletedBytes = video.fileSize,
+                        currentTotalBytes = video.fileSize
                     )
                 )
             }
@@ -1080,15 +1118,31 @@ class BackupManager @Inject constructor(
                 var duplicatesInBackup = 0
                 val seenKeys = mutableSetOf<String>()
                 val totalItems = data.videos.size
-                fun emitProgress(done: Int, phase: String = "restore", title: String = "") =
-                    onProgress?.invoke(
-                        BackupProgress(
-                            phase, 0, 0, title,
-                            completedItems = done.coerceAtMost(totalItems),
-                            totalItems = totalItems,
-                            alreadyPresentItems = matched.size + duplicatesInBackup
-                        )
+                fun emitProgress(
+                    done: Int,
+                    phase: String = "restore",
+                    title: String = "",
+                    video: VideoEntity? = null,
+                    currentDone: Boolean = true
+                ) = onProgress?.invoke(
+                    BackupProgress(
+                        phase, 0, 0, title,
+                        completedItems = done.coerceAtMost(totalItems),
+                        totalItems = totalItems,
+                        alreadyPresentItems = matched.size + duplicatesInBackup,
+                        destinationLabel = "مكتبة التطبيق الداخلية",
+                        currentName = video?.localPath
+                            ?.substringAfterLast('/')
+                            ?.takeIf { it.isNotBlank() }
+                            ?: video?.title ?: title,
+                        currentItemNumber = if (video == null) 0 else
+                            (done + if (currentDone) 0 else 1)
+                                .coerceIn(1, totalItems.coerceAtLeast(1)),
+                        currentCompletedBytes = if (currentDone)
+                            video?.fileSize?.coerceAtLeast(0) ?: 0 else 0,
+                        currentTotalBytes = video?.fileSize?.coerceAtLeast(0) ?: 0
                     )
+                )
                 emitProgress(matched.size)
                 for (video in data.videos) {
                     if (video.id in matched) continue
@@ -1120,6 +1174,7 @@ class BackupManager @Inject constructor(
                 val zip = prepared.plainZip?.let { ZipFile(it) }
                 try {
                     for (video in toInsert) {
+                        emitProgress(processed, "extract", video.title, video, false)
                         var hasFile = video.isLinkOnly ||
                             (video.localPath.isNotBlank() && mediaExists(video.localPath))
                         if (zip != null) {
@@ -1154,7 +1209,7 @@ class BackupManager @Inject constructor(
                             skippedMissing++
                         }
                         processed++
-                        emitProgress(processed, "extract", video.title)
+                        emitProgress(processed, "extract", video.title, video)
                     }
                 } finally {
                     zip?.close()
@@ -1873,7 +1928,13 @@ class BackupManager @Inject constructor(
                                 "export", baseBytes + copied, totalBytes,
                                 path.substringAfterLast('/'),
                                 completedItems = doneItems,
-                                totalItems = sourceByHash.size
+                                totalItems = sourceByHash.size,
+                                currentName = path.substringAfterLast('/'),
+                                currentItemNumber = doneItems + 1,
+                                currentCompletedBytes = copied,
+                                currentTotalBytes = refs.values
+                                    .firstOrNull { it.sha256 == sha }?.size
+                                    ?.coerceAtLeast(copied) ?: copied
                             )
                         )
                     }
@@ -1886,7 +1947,13 @@ class BackupManager @Inject constructor(
                         "export", doneBytes, totalBytes,
                         path.substringAfterLast('/'),
                         completedItems = doneItems,
-                        totalItems = sourceByHash.size
+                        totalItems = sourceByHash.size,
+                        currentName = path.substringAfterLast('/'),
+                        currentItemNumber = doneItems,
+                        currentCompletedBytes = refs.values
+                            .firstOrNull { it.sha256 == sha }?.size ?: 0,
+                        currentTotalBytes = refs.values
+                            .firstOrNull { it.sha256 == sha }?.size ?: 0
                     )
                 )
             }
