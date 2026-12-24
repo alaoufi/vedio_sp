@@ -186,18 +186,10 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** Runs in a foreground service: counter in-app + notification in background. */
     fun restore(uri: Uri, password: String?) {
-        viewModelScope.launch {
-            try {
-                val result = backupManager.restoreFull(uri, password)
-                postMessage(context.getString(
-                    com.myvideolibrary.app.R.string.backup_restored,
-                    result.insertedVideos + result.alreadyPresentVideos
-                ))
-                refresh()
-            } catch (e: Exception) {
-                postMessage(context.getString(com.myvideolibrary.app.R.string.backup_restore_failed))
-            }
+        if (!com.myvideolibrary.app.data.backup.RestoreService.start(context, uri, password)) {
+            postMessage("الاستعادة شغالة أصلًا")
         }
     }
 
