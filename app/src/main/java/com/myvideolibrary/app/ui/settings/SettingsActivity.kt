@@ -239,12 +239,65 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private var restoreDialog: AlertDialog? = null
+    private var restoreBar: android.widget.ProgressBar? = null
+    private var restoreText: android.widget.TextView? = null
+
     private fun observe() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collectLatest { render(it) }
             }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                com.myvideolibrary.app.data.backup.RestoreService.state
+                    .collectLatest { showRestoreProgress(it) }
+            }
+        }
+    }
+
+    /** Counter dialog: done of total + percent; background keeps the notification. */
+    private fun showRestoreProgress(
+        ui: com.myvideolibrary.app.data.backup.RestoreUiProgress?
+    ) {
+        if (ui == null) { restoreDialog?.dismiss(); restoreDialog = null; return }
+        if (restoreDialog == null) {
+            val pad = (24 * resources.displayMetrics.density).toInt()
+            restoreText = android.widget.TextView(this).apply { textSize = 16f }
+            restoreBar = android.widget.ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal
+            ).apply { max = 100 }
+            val box = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(pad, pad, pad, pad)
+                addView(restoreText)
+                addView(restoreBar)
+            }
+            restoreDialog = AlertDialog.Builder(this)
+                .setTitle(R.string.restore_title)
+                .setView(box)
+                .setCancelable(false)
+                // Leaving is safe: the foreground service + notification continue.
+                .setNegativeButton("في الخلفية") { _, _ ->
+                    restoreDialog?.dismiss(); restoreDialog = null
+                }
+                .setPositiveButton("إغلاق", null)
+                .create()
+            restoreDialog?.show()
+        }
+        restoreBar?.progress = ui.percent
+        restoreBar?.isIndeterminate = ui.running && ui.total == 0
+        restoreText?.text = ui.finishedMessage ?: ui.counterText
+        restoreDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            isEnabled = !ui.running
+            setOnClickListener {
+                restoreDialog?.dismiss(); restoreDialog = null
+                com.myvideolibrary.app.data.backup.RestoreService.clearFinished()
+                viewModel.refresh()
+            }
+        }
+        restoreDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = ui.running
     }
 
     private fun render(state: SettingsUiState) {
