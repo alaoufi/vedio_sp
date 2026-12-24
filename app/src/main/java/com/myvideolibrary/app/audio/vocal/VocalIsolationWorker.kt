@@ -28,7 +28,8 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * «عزل الصوت»: keeps only the human voice of a clip (music dropped, never saved)
- * and adds it to the library as a new audio item named "<title> صوت".
+ * and adds it to the library with the clips, titled "<title> — صوت فقط" and
+ * tagged «صوت فقط» so its card and file info say so plainly.
  *
  * Runs in the background and RESUMES where it stopped: the decoded audio and
  * every separated chunk are kept on disk, so if Android stops the job (its
@@ -185,7 +186,7 @@ class VocalIsolationWorker @AssistedInject constructor(
                     fileSize = finalFile.length(),
                     category = video.category,
                     folderId = video.folderId,
-                    tags = video.tags,
+                    tags = com.myvideolibrary.app.util.VoiceOnlyMarker.withTag(video.tags),
                     createdDate = System.currentTimeMillis(),
                     contentHash = "${finalFile.length()}_$durationMs"
                 )
@@ -221,7 +222,7 @@ class VocalIsolationWorker @AssistedInject constructor(
         return Result.failure(workDataOf(KEY_ERROR to why))
     }
 
-    /** "<title> صوت", or "<title> صوت 2", "… 3" when that name is already in the library. */
+    /** "<title> — صوت فقط", or "… صوت فقط 2", "… 3" when that name is taken. */
     private suspend fun uniqueTitle(base: String): String {
         val taken = videoDao.getAllOnce().map { it.title.trim() }.toHashSet()
         if (base !in taken) return base
