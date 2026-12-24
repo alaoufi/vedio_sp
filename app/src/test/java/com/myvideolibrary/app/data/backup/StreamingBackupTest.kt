@@ -120,7 +120,7 @@ class StreamingBackupTest {
                 }
             }
         }
-        assertThrows(BackupPasswordRequiredException::class.java) {
+        assertThrows(BackupException::class.java) {
             BackupArchive.decryptToFile(truncated, "right", plain)
         }
     }

@@ -253,10 +253,13 @@ internal object BackupArchive {
                     }
                 }
             }
+            // Chunked frames are each GCM-authenticated, so no ZIP-magic
+            // sanity check is needed (or wanted) for them.
             val plainMagic = sniffMagic(dest)
-            if (plainMagic.size < 4 ||
+            if (!isChunkedFormat(BackupArchive.sniffMagic(file)) &&
+                (plainMagic.size < 4 ||
                 plainMagic[0] != 'P'.code.toByte() ||
-                plainMagic[1] != 'K'.code.toByte()
+                plainMagic[1] != 'K'.code.toByte())
             ) {
                 dest.delete()
                 throw BackupPasswordRequiredException(
