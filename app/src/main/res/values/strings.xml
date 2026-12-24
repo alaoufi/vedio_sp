@@ -669,7 +669,11 @@
     <string name="update_not_newer">The downloaded file (build %1$s) is not newer than this app. Wait a minute and retry.</string>
     <string name="playback_error_detail">Unable to play this video (error: %1$s)</string>
     <string name="backup_quick">Quick backup (data &amp; settings)</string>
-    <string name="backup_full">Full backup with videos… (choose where to save)</string>
+    <string name="backup_full">Full backup with videos</string>
+    <string name="backup_full_saved_folder">Full backup with videos (in %1$s)</string>
+    <string name="backup_change_folder">Change backup folder…</string>
+    <string name="backup_folder_permission_lost">Permission for the saved backup folder was lost, so the backup cannot be written there. Choose the folder again to restore permanent access.</string>
+    <string name="backup_folder_choose_again">Choose folder again</string>
     <string name="backup_full_running">Saving the full backup with videos… this can take a while.</string>
     <string name="backup_full_done">Full backup saved: %1$d of %2$d clips with their video files (%4$s). Missing files: %3$d.</string>
     <string name="backup_full_failed">Full backup failed: %1$s</string>
