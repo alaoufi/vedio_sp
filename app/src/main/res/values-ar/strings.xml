@@ -636,7 +636,11 @@
     <string name="update_not_newer">الملف المنزَّل (إصدار %1$s) ليس أحدث من التطبيق الحالي. انتظر دقيقة ثم أعد المحاولة.</string>
     <string name="playback_error_detail">تعذّر تشغيل الفيديو (رمز الخطأ: %1$s)</string>
     <string name="backup_quick">نسخة سريعة (البيانات والإعدادات)</string>
-    <string name="backup_full">نسخة كاملة مع الفيديوهات… (اختر مكان الحفظ)</string>
+    <string name="backup_full">نسخة كاملة مع الفيديوهات</string>
+    <string name="backup_full_saved_folder">نسخة كاملة مع الفيديوهات (في %1$s)</string>
+    <string name="backup_change_folder">تغيير مجلد النسخ…</string>
+    <string name="backup_folder_permission_lost">فُقدت صلاحية مجلد النسخ المحفوظ، فلا يمكن الكتابة فيه. اختر المجلد مرة أخرى لاستعادة الصلاحية الدائمة.</string>
+    <string name="backup_folder_choose_again">اختر المجلد مرة أخرى</string>
     <string name="backup_full_running">جارٍ حفظ النسخة الكاملة مع الفيديوهات… قد يستغرق وقتًا.</string>
     <string name="backup_full_done">حُفظت النسخة الكاملة: %1$d من %2$d مقطعًا مع ملفات الفيديو (%4$s). ملفات مفقودة: %3$d.</string>
     <string name="backup_full_failed">فشلت النسخة الكاملة: %1$s</string>
