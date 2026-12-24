@@ -194,14 +194,13 @@ class BackupManager @Inject constructor(
         onProgress: BackupProgressCallback? = null
     ): BackupManifest = withContext(Dispatchers.IO) {
         exportMutex.withLock {
-            val label = runCatching {
-                androidx.documentfile.provider.DocumentFile
-                    .fromSingleUri(context, uri)?.name
-            }.getOrNull() ?: uri.lastPathSegment ?: "المجلد المختار"
             out.use {
                 writeArchive(it, password, kind, onProgress?.let { callback ->
                     { p: BackupProgress ->
-                        callback(p.copy(destinationLabel = label))
+                        callback(p.copy(
+                            destinationLabel = p.destinationLabel
+                                .ifBlank { "مكان الحفظ المختار" }
+                        ))
                     }
                 })
             }
