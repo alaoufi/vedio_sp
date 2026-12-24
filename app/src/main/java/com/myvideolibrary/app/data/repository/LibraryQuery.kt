@@ -25,13 +25,9 @@ import com.myvideolibrary.app.data.model.VideoSource
 data class LibraryQuery(
     val search: String? = null,
     val folderId: Long? = null,
-    /** Only videos with no folder. Mutually exclusive with [folderId]. */
-    val noFolderOnly: Boolean = false,
     val favoritesOnly: Boolean = false,
     /** Show only videos in any of these categories; empty means all categories. */
     val categories: Set<String> = emptySet(),
-    /** Only uncategorised videos. Mutually exclusive with [categories]. */
-    val uncategorizedOnly: Boolean = false,
     /**
      * Categories hidden or password-protected: their videos are excluded from the
      * general view. Ignored when [categories] explicitly selects a category, so a
@@ -51,7 +47,15 @@ data class LibraryQuery(
     val mediaTypes: Set<String> = emptySet(),
     /** Show videos carrying any of these tags; empty means no tag filter. */
     val tags: Set<String> = emptySet(),
-    val sortOrder: SortOrder = SortOrder.DATE_ADDED_DESC
+    val sortOrder: SortOrder = SortOrder.DATE_ADDED_DESC,
+    // New trial buckets are appended AFTER the original parameters on purpose:
+    // inserting them mid-constructor would shift every existing positional
+    // call site (compile error, or worse, a Boolean silently landing in
+    // favoritesOnly instead of noFolderOnly). Named callers are unaffected.
+    /** Only videos with no folder. Mutually exclusive with [folderId]. */
+    val noFolderOnly: Boolean = false,
+    /** Only uncategorised videos. Mutually exclusive with [categories]. */
+    val uncategorizedOnly: Boolean = false
 ) {
     init {
         require(folderId == null || !noFolderOnly) {

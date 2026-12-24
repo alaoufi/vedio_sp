@@ -287,6 +287,9 @@ class AutoBackupManager @Inject constructor(
         private const val K_RESULT = "last_result"
         private const val K_PARALLEL = "parallel_enabled"
         private const val K_PARALLEL_RESULT = "parallel_last_result"
-        private const val K_PASSWORD = "backup_password"
+        // Same key the pre-trial AutoBackupManager used ("password"), so a
+        // password saved by the current build is still found after updating
+        // instead of silently reading as "no password set".
+        private const val K_PASSWORD = "password"
     }
 }

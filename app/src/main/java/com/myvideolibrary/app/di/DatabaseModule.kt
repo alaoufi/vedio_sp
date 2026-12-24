@@ -92,4 +92,13 @@ object DatabaseModule {
     @Provides
     fun provideLibraryCountDao(db: AppDatabase): com.myvideolibrary.app.data.local.dao.LibraryCountDao =
         db.libraryCountDao()
+
+    // Required by INTEGRATION-filters.md step 1: without this binding, any
+    // @Inject LibraryCounter (LibraryViewModel/Stats wiring) fails Hilt
+    // code generation with a missing-binding error.
+    @Provides
+    fun provideLibraryCounter(
+        dao: com.myvideolibrary.app.data.local.dao.LibraryCountDao
+    ): com.myvideolibrary.app.data.repository.LibraryCounter =
+        com.myvideolibrary.app.data.repository.LibraryCounter(dao)
 }
