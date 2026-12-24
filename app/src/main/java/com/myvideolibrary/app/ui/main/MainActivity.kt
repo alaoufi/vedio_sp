@@ -130,10 +130,6 @@ class MainActivity : AppCompatActivity() {
         binding.recyclerView.post { binding.recyclerView.scrollToPosition(0) }
     }
 
-    companion object {
-        const val EXTRA_SHOW_IN_LIBRARY = "show_in_library"
-    }
-
     /**
      * Nudges the user to turn on the external auto-backup that protects the library
      * from the OEM "wipe on update" failure. Shown only after onboarding, only while
@@ -1912,8 +1908,9 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private companion object {
-        const val GROUP_SOURCE = 1
+    companion object {
+        const val EXTRA_SHOW_IN_LIBRARY = "show_in_library"
+        private const val GROUP_SOURCE = 1
         const val GROUP_CATEGORY = 2
         const val ID_SRC_ALL = 100
         const val ID_SRC_TIKTOK = 101
