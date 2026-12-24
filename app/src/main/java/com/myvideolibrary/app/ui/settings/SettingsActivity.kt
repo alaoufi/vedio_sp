@@ -177,10 +177,13 @@ class SettingsActivity : AppCompatActivity() {
                     try {
                         contentResolver.openOutputStream(file.uri, "w")?.use { out ->
                             backupManager.writeFullArchive(out) { p ->
+                                val enriched = p.copy(
+                                    destinationLabel = "${dir.name ?: "مجلد النسخ"}/$name"
+                                )
                                 runOnUiThread {
-                                    bar.isIndeterminate = p.totalItems == 0
-                                    bar.progress = p.percent
-                                    text.text = backupCounterText(p)
+                                    bar.isIndeterminate = enriched.totalItems == 0
+                                    bar.progress = enriched.percent
+                                    text.text = backupCounterText(enriched)
                                 }
                             }
                         } ?: error("تعذر فتح ملف النسخة للكتابة")
@@ -208,20 +211,8 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun backupCounterText(
         p: com.myvideolibrary.app.data.backup.BackupProgress
-    ): String {
-        val size = { bytes: Long ->
-            com.myvideolibrary.app.util.Formatters.fileSize(bytes)
-        }
-        return when {
-            p.totalItems > 0 && p.totalBytes > 0 ->
-                "${p.completedItems} من ${p.totalItems} مقطعًا (${p.percent}%)" +
-                    "\n${size(p.completedBytes)} من ${size(p.totalBytes)}" +
-                    if (p.message.isNotBlank()) "\n${p.message}" else ""
-            p.totalItems > 0 ->
-                "${p.completedItems} من ${p.totalItems} (${p.percent}%)" +
-                    if (p.message.isNotBlank()) "\n${p.message}" else ""
-            else -> "انتظر لحظات…"
-        }
+    ): String = p.counterText {
+        com.myvideolibrary.app.util.Formatters.fileSize(it)
     }
 
     private val restorePicker = registerForActivityResult(
