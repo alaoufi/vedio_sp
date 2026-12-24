@@ -224,7 +224,7 @@ class BackupManager @Inject constructor(
         val createdAt = System.currentTimeMillis()
 
         val target = if (sensitiveIncluded) {
-            BackupArchive.encryptingStream(rawOut, password)
+            BackupArchive.encryptingStream(rawOut, requireNotNull(password) { "password required for sensitive backup" })
         } else {
             rawOut
         }
