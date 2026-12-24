@@ -27,6 +27,15 @@ class VoiceOnlyMarkerTest {
         assertFalse(VoiceOnlyMarker.isVoiceOnly(null, null))
     }
 
+    @Test fun `hidden or protected category is dropped so the clip surfaces`() {
+        val blocked = setOf("مخفي", "Protected")
+        assertEquals(null, VoiceOnlyMarker.surfaceCategory("مخفي", blocked))
+        assertEquals(null, VoiceOnlyMarker.surfaceCategory(" protected ", blocked))
+        assertEquals("عائلة", VoiceOnlyMarker.surfaceCategory("عائلة", blocked))
+        assertEquals(null, VoiceOnlyMarker.surfaceCategory(null, blocked))
+        assertEquals(null, VoiceOnlyMarker.surfaceCategory("  ", blocked))
+    }
+
     @Test fun `tag is added once and other tags kept`() {
         assertEquals("عائلة,صوت فقط", VoiceOnlyMarker.withTag("عائلة"))
         assertEquals("صوت فقط", VoiceOnlyMarker.withTag("صوت فقط"))
