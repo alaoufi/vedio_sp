@@ -693,6 +693,10 @@
     <string name="vocal_step_model">Downloading the isolation model (once)…</string>
     <string name="vocal_step_read">Reading the audio…</string>
     <string name="vocal_step_separate">Separating the voice from the music…</string>
+    <string name="vocal_step_cleanup">Cleaning leftover music and echo…</string>
+    <string name="vocal_strength_light">Isolation strength: light (faster, more natural voice)</string>
+    <string name="vocal_strength_balanced">Isolation strength: balanced</string>
+    <string name="vocal_strength_strong">Isolation strength: strong (cleanest, removes leftover music and echo)</string>
     <string name="vocal_step_save">Saving the voice…</string>
     <string name="vocal_done">Done: the voice was added to the library</string>
     <string name="vocal_failed">Couldn\'t isolate the voice: %1$s</string>

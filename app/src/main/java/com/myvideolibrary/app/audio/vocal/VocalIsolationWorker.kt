@@ -52,7 +52,8 @@ class VocalIsolationWorker @AssistedInject constructor(
         val video = videoDao.getById(id) ?: return@withContext Result.failure()
         val title = video.title
         val notifId = (NOTIF_BASE + id % 100_000).toInt()
-        val dir = File(ctx.cacheDir, "vocal/$id").apply { mkdirs() }
+        val strength = VocalStrength.of(inputData.getString(KEY_STRENGTH))
+        val dir = File(ctx.cacheDir, "vocal/$id-${strength.name}").apply { mkdirs() }
         try {
             // The model needs ~1.4 GB while it runs; refuse clearly on a phone that
             // can't give it that, instead of being killed half-way again and again.
@@ -93,26 +94,56 @@ class VocalIsolationWorker @AssistedInject constructor(
             if (frames == 0L) return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_no_audio))
 
             // 3) Separate, chunk by chunk, appending each result (resumable).
+            // Stronger settings run the model a second time on its own voice
+            // output, then a spectral gate pushes down the music that still
+            // bleeds through (pauses, echo tails). Each stage keeps its file,
+            // so a stopped job resumes at the stage and chunk it reached.
             val voiceFile = File(dir, "voice.f32")
             val chunkBytes = MdxSeparator.GEN * 8L
-            val done = (voiceFile.length() / chunkBytes).toInt()
-            if (voiceFile.length() != done * chunkBytes) RandomAccessFile(voiceFile, "rw").use { it.setLength(done * chunkBytes) }
-            OnnxSpectrumModel(VocalModelStore.file(ctx)).use { model ->
-                val sep = MdxSeparator(model)
-                val count = sep.chunkCount(frames)
-                FloatStereoWriter(voiceFile, append = true).use { out ->
-                    for (k in done until count) {
-                        coroutineContext.ensureActive()
-                        notify(notifId, title, ctx.getString(R.string.vocal_step_separate), k.toFloat() / count)
-                        val part = sep.separateChunk(input::read, frames, k)
-                        out.write(part)
+            suspend fun separateInto(src: FloatStereoFile, dst: File, from: Float, to: Float) {
+                val doneChunks = (dst.length() / chunkBytes).toInt()
+                if (dst.length() != doneChunks * chunkBytes) RandomAccessFile(dst, "rw").use { it.setLength(doneChunks * chunkBytes) }
+                OnnxSpectrumModel(VocalModelStore.file(ctx)).use { model ->
+                    val sep = MdxSeparator(model)
+                    val count = sep.chunkCount(frames)
+                    FloatStereoWriter(dst, append = true).use { out ->
+                        for (k in doneChunks until count) {
+                            coroutineContext.ensureActive()
+                            notify(notifId, title, ctx.getString(R.string.vocal_step_separate), from + (to - from) * k / count)
+                            out.write(sep.separateChunk(src::read, frames, k))
+                        }
+                    }
+                }
+            }
+            if (strength.secondPass) {
+                separateInto(input, voiceFile, 0f, 0.45f)
+                val voice2File = File(dir, "voice2.f32")
+                separateInto(FloatStereoFile(voiceFile, maxFrames = frames), voice2File, 0.45f, 0.85f)
+                val cleanFile = File(dir, "clean.f32")
+                if (cleanFile.length() < frames * 8) {
+                    RandomAccessFile(cleanFile, "rw").use { it.setLength(0) }
+                    FloatStereoWriter(cleanFile).use { out ->
+                        VocalCleanup.cleanFiles(FloatStereoFile(voice2File, maxFrames = frames), input, out, frames, strength) { p ->
+                            notify(notifId, title, ctx.getString(R.string.vocal_step_cleanup), 0.85f + 0.1f * p)
+                        }
+                    }
+                }
+            } else {
+                separateInto(input, voiceFile, 0f, 0.85f)
+                val cleanFile = File(dir, "clean.f32")
+                if (cleanFile.length() < frames * 8) {
+                    RandomAccessFile(cleanFile, "rw").use { it.setLength(0) }
+                    FloatStereoWriter(cleanFile).use { out ->
+                        VocalCleanup.cleanFiles(FloatStereoFile(voiceFile, maxFrames = frames), input, out, frames, strength) { p ->
+                            notify(notifId, title, ctx.getString(R.string.vocal_step_cleanup), 0.85f + 0.1f * p)
+                        }
                     }
                 }
             }
 
             // 4) Save: level the voice, encode AAC, add it to the library.
             notify(notifId, title, ctx.getString(R.string.vocal_step_save), 1f)
-            val voice = FloatStereoFile(voiceFile, maxFrames = frames)
+            val voice = FloatStereoFile(File(dir, "clean.f32"), maxFrames = frames)
             val peak = PcmTools.peak(voice)
             if (peak < 1e-4f) return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_no_voice))
             val gain = (0.89f / peak).coerceAtMost(4f) // to -1 dBFS, at most +12 dB
@@ -267,15 +298,16 @@ class VocalIsolationWorker @AssistedInject constructor(
         const val KEY_NEW_ID = "new_id"
         const val KEY_NEW_TITLE = "new_title"
         const val KEY_ERROR = "error"
+        const val KEY_STRENGTH = "strength"
         private const val CHANNEL = "voice_isolation"
         private const val NOTIF_BASE = 700_000
         private const val MIN_TOTAL_RAM = 3L * 1024 * 1024 * 1024
 
         fun workName(videoId: Long) = "vocal_$videoId"
 
-        fun start(context: Context, videoId: Long) {
+        fun start(context: Context, videoId: Long, strength: VocalStrength = VocalStrength.STRONG) {
             val req = OneTimeWorkRequestBuilder<VocalIsolationWorker>()
-                .setInputData(workDataOf(KEY_VIDEO_ID to videoId))
+                .setInputData(workDataOf(KEY_VIDEO_ID to videoId, KEY_STRENGTH to strength.name))
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(workName(videoId), ExistingWorkPolicy.KEEP, req)
         }

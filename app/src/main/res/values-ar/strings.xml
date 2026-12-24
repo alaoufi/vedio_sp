@@ -660,6 +660,10 @@
     <string name="vocal_step_model">تنزيل نموذج العزل (مرة واحدة)…</string>
     <string name="vocal_step_read">قراءة الصوت…</string>
     <string name="vocal_step_separate">عزل الصوت البشري عن الموسيقى…</string>
+    <string name="vocal_step_cleanup">تنقية الصوت من بقايا الموسيقى والصدى…</string>
+    <string name="vocal_strength_light">قوة العزل: خفيفة (أسرع، صوت طبيعي أكثر)</string>
+    <string name="vocal_strength_balanced">قوة العزل: متوازنة</string>
+    <string name="vocal_strength_strong">قوة العزل: قوية (أنقى، تزيل بقايا الموسيقى والصدى)</string>
     <string name="vocal_step_save">حفظ الصوت…</string>
     <string name="vocal_done">تم: أُضيف الصوت إلى المكتبة</string>
     <string name="vocal_failed">تعذّر عزل الصوت: %1$s</string>

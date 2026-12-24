@@ -330,12 +330,20 @@ class PlayerActivity : AppCompatActivity() {
         val firstTime = !com.myvideolibrary.app.audio.vocal.VocalModelStore.isReady(this)
         val msg = getString(R.string.vocal_confirm) +
             (if (firstTime) "\n\n" + getString(R.string.vocal_confirm_first_time) else "")
+        val strengths = com.myvideolibrary.app.audio.vocal.VocalStrength.entries
+        var chosen = strengths.indexOf(com.myvideolibrary.app.audio.vocal.VocalStrength.STRONG)
+        val labels = arrayOf(
+            getString(R.string.vocal_strength_light),
+            getString(R.string.vocal_strength_balanced),
+            getString(R.string.vocal_strength_strong)
+        )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.vocal_isolate)
             .setMessage(msg)
+            .setSingleChoiceItems(labels, chosen) { _, which -> chosen = which }
             .setPositiveButton(R.string.vocal_start) { _, _ ->
                 player?.pause()
-                com.myvideolibrary.app.audio.vocal.VocalIsolationWorker.start(this, id)
+                com.myvideolibrary.app.audio.vocal.VocalIsolationWorker.start(this, id, strengths[chosen])
                 showVocalProgress(id)
             }
             .setNegativeButton(R.string.cancel, null)
