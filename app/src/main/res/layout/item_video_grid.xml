@@ -137,6 +137,23 @@
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 tools:text="Sample video title" />
 
+            <!-- «صوت فقط» badge: voice-isolated clips say so on the card. -->
+            <TextView
+                android:id="@+id/voiceOnlyBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="8dp"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_category_chip"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
+                android:text="@string/vocal_only_badge"
+                android:textColor="?attr/colorOnSecondaryContainer"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:visibility="visible" />
+
             <!-- Category chip so the clip's category is visible at a glance. -->
             <TextView
                 android:id="@+id/category"
