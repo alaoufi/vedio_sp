@@ -1059,8 +1059,25 @@ class BackupManager @Inject constructor(
 
                 val toInsert = mutableListOf<VideoEntity>()
                 var skippedMissing = 0
+                var duplicatesInBackup = 0
+                val seenKeys = mutableSetOf<String>()
+                val totalItems = data.videos.size
+                fun emitProgress(done: Int, phase: String = "restore", title: String = "") =
+                    onProgress?.invoke(
+                        BackupProgress(
+                            phase, 0, 0, title,
+                            completedItems = done.coerceAtMost(totalItems),
+                            totalItems = totalItems,
+                            alreadyPresentItems = matched.size + duplicatesInBackup
+                        )
+                    )
+                emitProgress(matched.size)
                 for (video in data.videos) {
                     if (video.id in matched) continue
+                    // Same content listed twice in one backup inserts once.
+                    val keys = restoreDedupeKeys(video, mediaByVideo[video.id]?.sha256)
+                    if (keys.any { it in seenKeys }) { duplicatesInBackup++; continue }
+                    seenKeys += keys
                     val hasMedia = video.id in mediaByVideo
                     if (!video.isLinkOnly && !hasMedia && video.id in missingIds &&
                         !options.restoreMissingMediaAsLinkOnly
@@ -1081,6 +1098,9 @@ class BackupManager @Inject constructor(
                     toInsert += video
                 }
 
+                var processed = matched.size + skippedMissing + duplicatesInBackup
+                emitProgress(processed)
+
                 // 4) Extract media/covers for inserted rows (hash-verified).
                 val mediaDest = mutableMapOf<Long, File>()
                 val coverDest = mutableMapOf<Long, File>()
@@ -1098,9 +1118,6 @@ class BackupManager @Inject constructor(
                                 if (dest.second) copiedFiles += dest.first
                                 mediaDest[video.id] = dest.first
                                 done += record.sizeBytes
-                                onProgress?.invoke(
-                                    BackupProgress("extract", done, total, video.title)
-                                )
                             }
                             coverByVideo[video.id]?.let { record ->
                                 val dest = extractEntry(
@@ -1110,12 +1127,20 @@ class BackupManager @Inject constructor(
                                 if (dest.second) copiedFiles += dest.first
                                 coverDest[video.id] = dest.first
                             }
+                            processed++
+                            emitProgress(processed, "extract", video.title)
                         }
+                    }
+                } else {
+                    // Metadata-only backup: rows apply directly; count each.
+                    for (video in toInsert) {
+                        processed++
+                        emitProgress(processed, "restore", video.title)
                     }
                 }
 
                 // 5) Apply all rows in one transaction.
-                onProgress?.invoke(BackupProgress("apply"))
+                emitProgress(totalItems, "apply")
                 val insertedVideoIds = mutableListOf<Long>()
                 val insertedFolderIds = mutableListOf<Long>()
                 val insertedPlaylistIds = mutableListOf<Long>()
@@ -1260,7 +1285,7 @@ class BackupManager @Inject constructor(
                     backupCreatedAt = manifest.createdAt,
                     preRestoreBackupPath = preRestorePath,
                     insertedVideos = insertedVideoIds.size,
-                    alreadyPresentVideos = matched.size,
+                    alreadyPresentVideos = matched.size + duplicatesInBackup,
                     skippedMissingMedia = skippedMissing,
                     insertedFolders = insertedFolderIds.size,
                     insertedPlaylists = insertedPlaylistIds.size,
@@ -1460,6 +1485,22 @@ class BackupManager @Inject constructor(
         const val PARALLEL_NAME = "parallel_backup.mvlbak"
         private const val JOURNAL_NAME = "last_restore_journal.json"
     }
+}
+
+/**
+ * Identity keys for a backup video, strongest first: media fingerprint,
+ * stored content hash + size, then exact local path. A repeated restore
+ * matches existing rows by these (see matchVideos), and duplicates inside
+ * one backup collapse to a single insert.
+ */
+internal fun restoreDedupeKeys(
+    video: VideoEntity,
+    mediaSha256: String?
+): List<String> = buildList {
+    if (!mediaSha256.isNullOrBlank()) add("sha:$mediaSha256")
+    if (!video.contentHash.isNullOrBlank()) add("hash:${video.contentHash}|${video.fileSize}")
+    if (video.localPath.isNotBlank()) add("path:${video.localPath}")
+    if (!video.sourceUrl.isNullOrBlank()) add("url:${video.sourceUrl.lowercase()}")
 }
 
 private fun <T> List<T>?.orEmptyList(): List<T> = this ?: emptyList()
