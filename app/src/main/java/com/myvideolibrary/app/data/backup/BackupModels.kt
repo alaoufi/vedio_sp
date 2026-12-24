@@ -202,12 +202,51 @@ data class BackupProgress(
     val completedItems: Int = 0,
     val totalItems: Int = 0,
     /** Of [completedItems], how many already existed and were not duplicated. */
-    val alreadyPresentItems: Int = 0
+    val alreadyPresentItems: Int = 0,
+    /** Human-readable current save/restore destination. */
+    val destinationLabel: String = "",
+    /** Clip/file being copied right now. */
+    val currentName: String = "",
+    /** 1-based number of [currentName], when known. */
+    val currentItemNumber: Int = 0,
+    val currentCompletedBytes: Long = 0,
+    val currentTotalBytes: Long = 0
 ) {
     val percent: Int get() = when {
         totalItems > 0 -> (completedItems * 100 / totalItems).coerceIn(0, 100)
         totalBytes > 0 -> (completedBytes * 100 / totalBytes).toInt().coerceIn(0, 100)
         else -> 0
+    }
+
+    /** Counter shown in-app and in background notifications. */
+    fun counterText(sizeFormatter: (Long) -> String): String {
+        val lines = mutableListOf<String>()
+        if (destinationLabel.isNotBlank()) lines += "مكان الحفظ: $destinationLabel"
+        val current = currentName.ifBlank { message }
+        if (current.isNotBlank() && current != "انتظر لحظات…") {
+            val number = when {
+                currentItemNumber > 0 && totalItems > 0 ->
+                    " (رقم $currentItemNumber من $totalItems)"
+                totalItems > 0 -> " (${completedItems.coerceAtMost(totalItems)} من $totalItems)"
+                else -> ""
+            }
+            lines += "الآن: $current$number"
+            if (currentTotalBytes > 0) {
+                lines += "حجم الحالي: ${sizeFormatter(currentCompletedBytes)} من " +
+                    sizeFormatter(currentTotalBytes)
+            }
+        }
+        if (totalItems > 0) {
+            lines += "العدد: $completedItems من $totalItems ($percent%)"
+        }
+        if (totalBytes > 0) {
+            lines += "الحجم الإجمالي: ${sizeFormatter(completedBytes)} من " +
+                sizeFormatter(totalBytes)
+        }
+        if (alreadyPresentItems > 0) {
+            lines += "موجود أصلًا ولن يتكرر: $alreadyPresentItems"
+        }
+        return lines.ifEmpty { listOf("انتظر لحظات…") }.joinToString("\n")
     }
 }
 
