@@ -84,7 +84,17 @@ class RestoreService : Service() {
                         result.skippedMissingMedia,
                     alreadyPresent = result.alreadyPresentVideos,
                     running = false,
-                    finishedMessage = "اكتملت الاستعادة: أُضيف ${result.insertedVideos}" +
+                    failed = result.insertedVideos + result.alreadyPresentVideos == 0 &&
+                        result.skippedMissingMedia > 0,
+                    finishedMessage = if (result.insertedVideos +
+                        result.alreadyPresentVideos == 0 &&
+                        result.skippedMissingMedia > 0
+                    ) "لم يُستورد أي مقطع: ${result.skippedMissingMedia} ملفًا " +
+                        "في تخزين الأصلية الخاص ولا تصل إليه التجريبية، ونسخة " +
+                        "الأصلية بيانات وصفية بلا ملفات. خذ أرشيفًا كاملًا " +
+                        "بالملفات من الأصلية أو انقل الملفات لمجلد مشترك " +
+                        "(التنزيلات/الأفلام) ثم أعد الاستعادة."
+                    else "اكتملت الاستعادة: أُضيف ${result.insertedVideos}" +
                         "، موجود أصلًا ولم يتكرر ${result.alreadyPresentVideos}" +
                         if (result.skippedMissingMedia > 0)
                             "، تخطّي بلا ملف ${result.skippedMissingMedia}" else ""
