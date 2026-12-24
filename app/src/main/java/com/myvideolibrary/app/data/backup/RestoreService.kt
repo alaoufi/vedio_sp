@@ -32,14 +32,31 @@ data class RestoreUiProgress(
     val title: String = "",
     val running: Boolean = true,
     val finishedMessage: String? = null,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val destinationLabel: String = "",
+    val currentName: String = "",
+    val currentItemNumber: Int = 0,
+    val currentCompletedBytes: Long = 0,
+    val currentTotalBytes: Long = 0,
+    val completedBytes: Long = 0,
+    val totalBytes: Long = 0
 ) {
     val percent: Int get() =
         if (total > 0) (completed * 100 / total).coerceIn(0, 100) else 0
-    val counterText: String get() =
-        if (total <= 0) "انتظر لحظات…" else
-        "$completed من $total ($percent%)" +
-            if (alreadyPresent > 0) " • موجود أصلًا ولن يتكرر: $alreadyPresent" else ""
+    val counterText: String get() = BackupProgress(
+        phase = "restore",
+        completedBytes = completedBytes,
+        totalBytes = totalBytes,
+        message = title,
+        completedItems = completed,
+        totalItems = total,
+        alreadyPresentItems = alreadyPresent,
+        destinationLabel = destinationLabel,
+        currentName = currentName,
+        currentItemNumber = currentItemNumber,
+        currentCompletedBytes = currentCompletedBytes,
+        currentTotalBytes = currentTotalBytes
+    ).counterText { com.myvideolibrary.app.util.Formatters.fileSize(it) }
 }
 
 /**
@@ -72,7 +89,16 @@ class RestoreService : Service() {
                     if (p.totalItems > 0) {
                         val ui = RestoreUiProgress(
                             completed = p.completedItems, total = p.totalItems,
-                            alreadyPresent = p.alreadyPresentItems, title = p.message
+                            alreadyPresent = p.alreadyPresentItems, title = p.message,
+                            destinationLabel = p.destinationLabel.ifBlank {
+                                "مكتبة التطبيق الداخلية"
+                            },
+                            currentName = p.currentName,
+                            currentItemNumber = p.currentItemNumber,
+                            currentCompletedBytes = p.currentCompletedBytes,
+                            currentTotalBytes = p.currentTotalBytes,
+                            completedBytes = p.completedBytes,
+                            totalBytes = p.totalBytes
                         )
                         _state.value = ui
                         notify(ui)
@@ -159,6 +185,10 @@ class RestoreService : Service() {
                 }
             )
             .setContentText(ui.finishedMessage ?: ui.counterText)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(ui.finishedMessage ?: ui.counterText)
+            )
             .setProgress(100, ui.percent, ui.running && ui.total == 0)
             .setOngoing(ui.running)
             .setOnlyAlertOnce(true)
