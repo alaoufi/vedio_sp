@@ -18,6 +18,16 @@ object VoiceOnlyMarker {
         return Regex("""\s(—\s*)?صوت(\s+فقط)?(\s+\d+)?$""").containsMatchIn(t)
     }
 
+    /**
+     * Category a voice-only clip may keep and still appear with the clips in
+     * the general library: a hidden/password-protected category would exclude
+     * it from that view entirely, so it is dropped (null = uncategorised).
+     */
+    fun surfaceCategory(category: String?, blocked: Set<String>): String? {
+        val c = category?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (blocked.any { it.trim().equals(c, ignoreCase = true) }) null else c
+    }
+
     /** [tags] with the voice-only tag added once, keeping the clip's other tags. */
     fun withTag(tags: String?): String {
         val list = tags?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
