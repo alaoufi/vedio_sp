@@ -1392,6 +1392,9 @@ class MainActivity : AppCompatActivity() {
         val lines = buildList {
             add(getString(R.string.info_format, format))
             add(getString(R.string.info_type, typeLabel))
+            if (com.myvideolibrary.app.util.VoiceOnlyMarker.isVoiceOnly(video.title, video.tags)) {
+                add(getString(R.string.info_voice_only))
+            }
             if (!video.isLinkOnly) add(getString(R.string.info_size, Formatters.fileSize(video.fileSize)))
             if (video.width > 0 && video.height > 0) {
                 add(getString(R.string.info_resolution, video.width, video.height))
