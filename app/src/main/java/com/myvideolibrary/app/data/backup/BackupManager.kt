@@ -3,10 +3,16 @@ package com.myvideolibrary.app.data.backup
 import android.net.Uri
 import androidx.room.withTransaction
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.myvideolibrary.app.data.local.AppDatabase
 import com.myvideolibrary.app.data.local.entity.DownloadEntity
 import com.myvideolibrary.app.data.local.entity.FolderEntity
+import com.myvideolibrary.app.data.local.entity.PlaylistEntity
 import com.myvideolibrary.app.data.local.entity.PlaylistVideoEntity
+import com.myvideolibrary.app.data.local.entity.SavedSearchEntity
 import com.myvideolibrary.app.data.local.entity.SettingsEntity
 import com.myvideolibrary.app.data.local.entity.VideoEntity
 import com.myvideolibrary.app.util.StorageManager
@@ -32,14 +38,106 @@ import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Legacy format-1 snapshot (metadata only). Kept so old backups restore. */
+/**
+ * Payload of the original app's backups. Version 1 held videos, folders and
+ * settings only; the installed original writes version 2 with playlists,
+ * memberships, saved searches and (in a full ZIP archive) [mediaFiles]
+ * pointing at the media entries inside the archive.
+ */
 data class BackupData(
     val version: Int = 1,
     val exportedAt: Long,
     val videos: List<VideoEntity>,
     val folders: List<FolderEntity>,
-    val settings: SettingsEntity?
+    val settings: SettingsEntity?,
+    val playlists: List<PlaylistEntity> = emptyList(),
+    val playlistVideos: List<PlaylistVideoEntity> = emptyList(),
+    val savedSearches: List<SavedSearchEntity> = emptyList(),
+    /** "manual", "auto" or "safety" in original-app backups. */
+    val kind: String? = null,
+    val appVersion: String? = null,
+    /** Media inside a full archive, keyed "video:<id>" / "thumbnail:<id>". */
+    val mediaFiles: Map<String, OriginalMediaRef> = emptyMap()
 )
+
+/** One media file inside the original app's full ZIP archive. */
+data class OriginalMediaRef(
+    val entryName: String,
+    val size: Long,
+    val sha256: String,
+    val originalName: String,
+    val kind: String
+)
+
+/**
+ * Parses an original-app backup payload, filling fields a backup may lack
+ * (older versions, columns added since) with each entity's own default.
+ * Without this Gson leaves such fields null even when Kotlin declares them
+ * non-null, which crashed restores of older backups.
+ */
+internal fun parseOriginalBackupData(gson: Gson, json: String): BackupData {
+    val root = JsonParser.parseString(json).asJsonObject
+    fun overlay(template: JsonObject, obj: JsonObject): JsonObject {
+        val out = template.deepCopy()
+        for ((k, v) in obj.entrySet()) {
+            val def: JsonElement? = template.get(k)
+            if (!v.isJsonNull || def == null || def.isJsonNull) out.add(k, v)
+        }
+        return out
+    }
+    fun list(name: String, template: JsonObject): JsonArray {
+        val out = JsonArray()
+        root.get(name)?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { el ->
+            if (el.isJsonObject) out.add(overlay(template, el.asJsonObject))
+        }
+        return out
+    }
+    val fixed = JsonObject()
+    fixed.add("version", root.get("version") ?: com.google.gson.JsonPrimitive(1))
+    fixed.add("exportedAt", root.get("exportedAt") ?: com.google.gson.JsonPrimitive(0L))
+    fixed.add(
+        "videos",
+        list(
+            "videos",
+            gson.toJsonTree(
+                VideoEntity(title = "", localPath = "", source = "other", createdDate = 0)
+            ).asJsonObject
+        )
+    )
+    fixed.add(
+        "folders",
+        list("folders", gson.toJsonTree(FolderEntity(name = "", createdDate = 0)).asJsonObject)
+    )
+    fixed.add(
+        "playlists",
+        list(
+            "playlists",
+            gson.toJsonTree(PlaylistEntity(name = "", createdDate = 0)).asJsonObject
+        )
+    )
+    fixed.add(
+        "playlistVideos",
+        list(
+            "playlistVideos",
+            gson.toJsonTree(PlaylistVideoEntity(playlistId = 0, videoId = 0, position = 0))
+                .asJsonObject
+        )
+    )
+    fixed.add(
+        "savedSearches",
+        list(
+            "savedSearches",
+            gson.toJsonTree(SavedSearchEntity(name = "", createdDate = 0)).asJsonObject
+        )
+    )
+    root.get("settings")?.takeIf { it.isJsonObject }?.let {
+        fixed.add("settings", overlay(gson.toJsonTree(SettingsEntity()).asJsonObject, it.asJsonObject))
+    }
+    listOf("kind", "appVersion").forEach { k -> root.get(k)?.let { fixed.add(k, it) } }
+    root.get("mediaFiles")?.takeIf { it.isJsonObject }?.let { fixed.add("mediaFiles", it) }
+    if (!fixed.has("mediaFiles")) fixed.add("mediaFiles", JsonObject())
+    return gson.fromJson(fixed, BackupData::class.java)
+}
 
 /**
  * Comprehensive backup and restore.
@@ -407,6 +505,18 @@ class BackupManager @Inject constructor(
         return when {
             BackupArchive.isLegacyFormat1(magic) ->
                 Prepared(inspectLegacy(file, password), null, emptyList())
+            BackupArchive.isPlainFormat(magic) ->
+                Prepared(
+                    inspectOriginalJson(
+                        file.readBytes()
+                            .copyOfRange(BackupArchive.PLAIN_MAGIC.size, file.length().toInt())
+                    ),
+                    null,
+                    emptyList()
+                )
+            magic.firstOrNull { !it.toInt().toChar().isWhitespace() } ==
+                '{'.code.toByte() ->
+                Prepared(inspectOriginalJson(file.readBytes()), null, emptyList())
             BackupArchive.isEncryptedFormat2(magic) -> {
                 val plain = File(
                     storageManager.backupsDir,
@@ -424,43 +534,137 @@ class BackupManager @Inject constructor(
         }
     }
 
+    /**
+     * Original-app backup (MVLBAK01). The installed original encrypts with a
+     * built-in passphrase, so no password is asked; a file only a user
+     * password opens still asks for it via [BackupPasswordRequiredException].
+     */
     private fun inspectLegacy(file: File, password: String?): BackupInspection {
-        if (password.isNullOrEmpty()) throw BackupPasswordRequiredException()
         val json = BackupArchive.decryptLegacy(file.readBytes(), password)
+        return inspectOriginalJson(json)
+    }
+
+    /** Plain/bare-JSON original-app payload. */
+    private fun inspectOriginalJson(json: ByteArray): BackupInspection {
         val legacy = try {
-            gson.fromJson(String(json, Charsets.UTF_8), BackupData::class.java)
+            parseOriginalBackupData(gson, String(json, Charsets.UTF_8))
         } catch (e: Exception) {
             throw BackupException("Corrupt legacy backup", e)
-        } ?: throw BackupException("Corrupt legacy backup")
+        }
+        return buildOriginalInspection(legacy, emptyList())
+    }
+
+    /**
+     * The original app's full ZIP archive: `metadata.json` (the same payload
+     * as above) plus `media/<sha256>` entries referenced by `mediaFiles`.
+     * Every referenced entry is size- and fingerprint-verified, exactly as
+     * for format-2 archives, so restore can extract from [file] directly.
+     */
+    private fun inspectOriginalArchive(
+        zip: ZipFile,
+        onProgress: BackupProgressCallback?
+    ): BackupInspection {
+        val metadataEntry = zip.getEntry(BackupArchive.ORIGINAL_METADATA_ENTRY)
+            ?: throw BackupException("Not a backup: missing internal header")
+        val legacy = try {
+            parseOriginalBackupData(
+                gson,
+                zip.getInputStream(metadataEntry).use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                }
+            )
+        } catch (e: BackupException) {
+            throw e
+        } catch (e: Exception) {
+            throw BackupException("Corrupt backup: unreadable metadata.json", e)
+        }
+        val entries = legacy.mediaFiles.mapNotNull { (key, ref) ->
+            val videoId = key.substringAfter(':', "").toLongOrNull()
+                ?: return@mapNotNull null
+            BackupEntryRecord(
+                path = ref.entryName,
+                role = if (key.startsWith("thumbnail:")) "cover" else "media",
+                videoId = videoId,
+                sizeBytes = ref.size,
+                sha256 = ref.sha256,
+                originalPath = ref.originalName
+            )
+        }
+        val totalBytes = entries.sumOf { it.sizeBytes }
+        var doneBytes = 0L
+        for (record in entries) {
+            val zipEntry = zip.getEntry(record.path)
+                ?: throw BackupException("Corrupt backup: missing ${record.path}")
+            val (size, hash) = zip.getInputStream(zipEntry).use { input ->
+                BackupArchive.copyWithHash(input, NullOutputStream)
+            }
+            if (size != record.sizeBytes || hash != record.sha256) {
+                throw BackupException(
+                    "Corrupt backup: fingerprint mismatch for ${record.path}"
+                )
+            }
+            doneBytes += size
+            onProgress?.invoke(BackupProgress("inspect", doneBytes, totalBytes, record.path))
+        }
+        return buildOriginalInspection(legacy, entries)
+    }
+
+    /** Inspection + diff data for an original-app payload. */
+    private fun buildOriginalInspection(
+        legacy: BackupData,
+        entries: List<BackupEntryRecord>
+    ): BackupInspection {
         val videos = legacy.videos.orEmptyList()
         val folders = legacy.folders.orEmptyList()
-        val missing = videos.filter { !it.isLinkOnly }.map { it.id }
+        val playlists = legacy.playlists.orEmptyList()
+        val playlistVideos = legacy.playlistVideos.orEmptyList()
+        val savedSearches = legacy.savedSearches.orEmptyList()
+        val mediaVideoIds = entries.filter { it.role == "media" }
+            .mapNotNull { it.videoId }.toSet()
+        val missing = videos.filter { !it.isLinkOnly && it.id !in mediaVideoIds }
+            .map { it.id }
+        val warnings = mutableListOf<String>()
+        if (entries.isEmpty()) {
+            warnings += "Original-app backup: metadata only, no media files " +
+                "inside; rows restore only where their file already exists " +
+                "on this device"
+        }
         val manifest = BackupManifest(
-            formatVersion = 1,
+            formatVersion = legacy.version,
             backupId = "",
             createdAt = legacy.exportedAt,
-            kind = "legacy",
+            kind = legacy.kind ?: "legacy",
             counts = BackupCounts(
                 videos = videos.size,
                 folders = folders.size,
+                playlists = playlists.size,
+                playlistVideos = playlistVideos.size,
+                savedSearches = savedSearches.size,
+                mediaFiles = entries.count { it.role == "media" },
+                coverFiles = entries.count { it.role == "cover" },
                 linkOnlyVideos = videos.count { it.isLinkOnly },
                 missingMediaVideos = missing.size
             ),
+            totalMediaBytes = entries.filter { it.role == "media" }
+                .sumOf { it.sizeBytes },
+            totalCoverBytes = entries.filter { it.role == "cover" }
+                .sumOf { it.sizeBytes },
             sensitiveIncluded = true,
             legacy = true,
+            entries = entries,
             missingMediaVideoIds = missing,
             linkOnlyVideoIds = videos.filter { it.isLinkOnly }.map { it.id },
-            warnings = listOf(
-                "Legacy backup: metadata only, no media files, playlists, " +
-                    "downloads or saved searches"
-            )
+            warnings = warnings
         )
         val data = BackupDataV2(
             videos = videos,
             folders = folders,
+            playlists = playlists,
+            playlistVideos = playlistVideos,
+            savedSearches = savedSearches,
             settings = legacy.settings
         )
-        return BackupInspection(manifest, manifest.warnings, data, legacy)
+        return BackupInspection(manifest, warnings, data, legacy)
     }
 
     private fun inspectZip(
@@ -481,7 +685,14 @@ class BackupManager @Inject constructor(
                 throw BackupException("Corrupt backup: unsafe entry path")
             }
             val headerEntry = zip.getEntry(BackupArchive.HEADER_ENTRY)
-                ?: throw BackupException("Not a backup: missing internal header")
+            if (headerEntry == null) {
+                // The original app's full archive has metadata.json instead
+                // of the format-2 header/manifest pair.
+                if (zip.getEntry(BackupArchive.ORIGINAL_METADATA_ENTRY) != null) {
+                    return inspectOriginalArchive(zip, onProgress)
+                }
+                throw BackupException("Not a backup: missing internal header")
+            }
             val headerText = zip.getInputStream(headerEntry).use {
                 it.readBytes().toString(Charsets.UTF_8)
             }
