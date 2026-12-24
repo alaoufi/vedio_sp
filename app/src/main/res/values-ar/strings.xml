@@ -675,4 +675,6 @@
     <string name="vocal_background">متابعة في الخلفية</string>
     <string name="vocal_done_named">تم. الأصل بقي كما هو، وأُضيف مقطع جديد بدون موسيقى:\n«%1$s»</string>
     <string name="vocal_play_new">تشغيله</string>
+    <string name="vocal_show_in_library">إظهاره في المكتبة</string>
+    <string name="vocal_not_in_library">تعذر إضافة المقطع المعزول إلى المكتبة</string>
 </resources>
