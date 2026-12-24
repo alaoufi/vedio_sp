@@ -188,7 +188,8 @@ class SettingsViewModel @Inject constructor(
         uri: Uri,
         password: String?,
         onReady: (BackupDiff) -> Unit,
-        onPasswordRequired: () -> Unit
+        onPasswordRequired: () -> Unit,
+        onError: () -> Unit = {}
     ) {
         viewModelScope.launch {
             try {
@@ -197,6 +198,7 @@ class SettingsViewModel @Inject constructor(
             } catch (e: BackupPasswordRequiredException) {
                 onPasswordRequired()
             } catch (e: Exception) {
+                onError()
                 postMessage(context.getString(com.myvideolibrary.app.R.string.backup_restore_failed))
             }
         }

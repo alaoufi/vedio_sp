@@ -24,6 +24,13 @@ class RestoreProgressTest {
     }
 
     @Test
+    fun `restore shows wait message immediately before counter`() {
+        assertEquals("انتظر لحظات…", RestoreUiProgress().counterText)
+        assertTrue(RestoreUiProgress(completed = 1, total = 197)
+            .counterText.contains("1 من 197"))
+    }
+
+    @Test
     fun `same content yields same dedupe keys on a repeated restore`() {
         val first = restoreDedupeKeys(video("/v/1.mp4", "abc"), "deadbeef")
         val second = restoreDedupeKeys(video("/other/1.mp4", "abc"), "deadbeef")

@@ -37,6 +37,7 @@ data class RestoreUiProgress(
     val percent: Int get() =
         if (total > 0) (completed * 100 / total).coerceIn(0, 100) else 0
     val counterText: String get() =
+        if (total <= 0) "انتظر لحظات…" else
         "$completed من $total ($percent%)" +
             if (alreadyPresent > 0) " • موجود أصلًا ولن يتكرر: $alreadyPresent" else ""
 }
@@ -63,7 +64,7 @@ class RestoreService : Service() {
         val password = pendingPassword
         pendingUri = null; pendingPassword = null
         createChannel()
-        _state.value = RestoreUiProgress()
+        _state.value = RestoreUiProgress(title = "انتظر لحظات…")
         startForegroundCompat(notification(_state.value!!))
         scope.launch {
             try {
@@ -94,7 +95,8 @@ class RestoreService : Service() {
                         "الأصلية بيانات وصفية بلا ملفات. خذ أرشيفًا كاملًا " +
                         "بالملفات من الأصلية أو انقل الملفات لمجلد مشترك " +
                         "(التنزيلات/الأفلام) ثم أعد الاستعادة."
-                    else "اكتملت الاستعادة: أُضيف ${result.insertedVideos}" +
+                    else "تم استعادة النسخة بنجاح\nأُضيف ${result.insertedVideos} فيديو" +
+                        "، ${result.insertedFolders} مجلد، ${result.insertedPlaylists} قائمة" +
                         "، موجود أصلًا ولم يتكرر ${result.alreadyPresentVideos}" +
                         if (result.skippedMissingMedia > 0)
                             "، تخطّي بلا ملف ${result.skippedMissingMedia}" else ""
@@ -102,9 +104,22 @@ class RestoreService : Service() {
                 _state.value = done
                 notify(done)
             } catch (e: Exception) {
+                val reached = _state.value
+                val missing = if (reached != null && reached.total > 0)
+                    (reached.total - reached.completed).coerceAtLeast(0) else 0
                 val failed = RestoreUiProgress(
+                    completed = reached?.completed ?: 0,
+                    total = reached?.total ?: 0,
+                    alreadyPresent = reached?.alreadyPresent ?: 0,
                     running = false, failed = true,
-                    finishedMessage = "فشلت الاستعادة ولم تتغير بياناتك الحالية"
+                    finishedMessage = "تعثرت الاستعادة: " +
+                        (e.message?.takeIf { it.isNotBlank() }
+                            ?: e.javaClass.simpleName) +
+                        "\nوصلت إلى ${reached?.completed ?: 0} من " +
+                        "${reached?.total ?: 0}، والمتبقي/المفقود $missing." +
+                        "\nالحل: أعد الاستعادة من نفس النسخة، فالموجود لن يتكرر؛ " +
+                        "وإن كان السبب ملفات مفقودة فخذ أرشيفًا كاملًا بالملفات " +
+                        "من الأصلية أو انقل الملفات لمجلد مشترك ثم أعد المحاولة."
                 )
                 _state.value = failed
                 notify(failed)
@@ -182,6 +197,9 @@ class RestoreService : Service() {
         /** False when a restore is already running (never run two at once). */
         fun start(context: Context, uri: Uri, password: String?): Boolean {
             if (_state.value?.running == true) return false
+            // Immediate feedback: the counter dialog/notification show
+            // "انتظر لحظات…" at once, never a silent gap after the tap.
+            _state.value = RestoreUiProgress(title = "انتظر لحظات…")
             pendingUri = uri; pendingPassword = password
             ContextCompat.startForegroundService(
                 context, Intent(context, RestoreService::class.java)

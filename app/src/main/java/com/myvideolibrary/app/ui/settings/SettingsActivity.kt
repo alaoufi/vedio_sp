@@ -776,11 +776,19 @@ class SettingsActivity : AppCompatActivity() {
      * asked only when inspection proves the file is encrypted.
      */
     private fun inspectRestore(uri: Uri, password: String?) {
+        // Immediate feedback the moment restore is requested: never a
+        // silent gap while the file is inspected.
+        val wait = AlertDialog.Builder(this)
+            .setTitle(R.string.restore_title)
+            .setMessage("انتظر لحظات…")
+            .setCancelable(false)
+            .show()
         viewModel.inspectRestore(
             uri = uri,
             password = password,
-            onReady = { diff -> confirmRestore(uri, password, diff) },
-            onPasswordRequired = { promptRestorePassword(uri) }
+            onReady = { diff -> wait.dismiss(); confirmRestore(uri, password, diff) },
+            onPasswordRequired = { wait.dismiss(); promptRestorePassword(uri) },
+            onError = { wait.dismiss() }
         )
     }
 

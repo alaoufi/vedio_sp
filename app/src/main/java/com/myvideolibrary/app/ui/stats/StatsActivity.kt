@@ -50,6 +50,18 @@ class StatsActivity : AppCompatActivity() {
         binding.tileDuration.value.text = Formatters.duration(s.totalDuration)
         binding.tilePlays.value.text = s.totalPlays.toString()
 
+        val freePct = if (s.totalBytes > 0) s.freeBytes * 100 / s.totalBytes else 100
+        fillRows(binding.todayContainer, listOf(
+            "أضيف اليوم" to s.todayAdded.toString(),
+            "شوهد اليوم" to s.todayPlayed.toString(),
+            "أكمل المشاهدة" to s.continueCount.toString(),
+            "تنزيلات فاشلة" to s.failedDownloads.toString(),
+            "ملفات مفقودة" to s.missingFiles.toString(),
+            "مجموعات مكررة" to s.duplicateGroups.toString(),
+            "مساحة حرة" to (Formatters.fileSize(s.freeBytes) + " (" + freePct + "%)"),
+            "تنبيه التخزين" to if (freePct < 10)
+                "قرب الامتلاء: اضغط أو أرشف الأكبر والأقل مشاهدة" else "مستقر"
+        ))
         fillVideos(binding.mostPlayedContainer, s.mostPlayed) {
             getString(R.string.stat_play_count, it.playCount)
         }

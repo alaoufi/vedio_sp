@@ -52,6 +52,11 @@
                     android:layout_weight="1" />
             </LinearLayout>
 
+            <TextView style="@style/SettingsHeader" android:text="ملخص اليوم وصحة المكتبة" />
+            <LinearLayout android:id="@+id/todayContainer"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
             <TextView style="@style/SettingsHeader" android:text="@string/most_played" />
             <LinearLayout android:id="@+id/mostPlayedContainer"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
