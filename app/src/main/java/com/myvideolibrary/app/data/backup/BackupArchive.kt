@@ -43,6 +43,20 @@ internal object BackupArchive {
     val ENCRYPTED_MAGIC = "MVLBAK2E".toByteArray(Charsets.US_ASCII)
     val LEGACY_MAGIC = "MVLBAK01".toByteArray(Charsets.US_ASCII)
 
+    /** Plain (password-free) JSON payload written by build 1.0.249. */
+    val PLAIN_MAGIC = "MVLPLN01".toByteArray(Charsets.US_ASCII)
+
+    /** Manifest entry of the original app's full ZIP archive. */
+    const val ORIGINAL_METADATA_ENTRY = "metadata.json"
+
+    /**
+     * Built-in passphrase the installed original app encrypts its
+     * password-free backups with (same MVLBAK01 layout). It is not a secret
+     * from anyone with the app; it only keeps the file from being plain
+     * text, so a backup taken from the original opens here with no prompt.
+     */
+    const val BUILTIN_PASSPHRASE = "mvl-default-backup-key-v1"
+
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val SALT_LEN = 16
     private const val IV_LEN = 12
@@ -83,6 +97,9 @@ internal object BackupArchive {
 
     fun isLegacyFormat1(magic: ByteArray): Boolean =
         magic.contentEquals(LEGACY_MAGIC)
+
+    fun isPlainFormat(magic: ByteArray): Boolean =
+        magic.contentEquals(PLAIN_MAGIC)
 
     /**
      * Wraps [out] so everything written to the returned stream lands in [out]
@@ -160,9 +177,14 @@ internal object BackupArchive {
         }
     }
 
-    /** Legacy format-1 decryption (whole payload was small JSON). */
-    fun decryptLegacy(data: ByteArray, password: String): ByteArray {
-        if (password.isEmpty()) throw BackupPasswordRequiredException()
+    /**
+     * Legacy format-1 decryption (whole payload was JSON). Backups taken
+     * from the installed original app are encrypted with
+     * [BUILTIN_PASSPHRASE] and need no password from the user; only a file
+     * that neither the built-in passphrase nor the supplied [password]
+     * opens is reported as password-required.
+     */
+    fun decryptLegacy(data: ByteArray, password: String?): ByteArray {
         require(data.size > LEGACY_MAGIC.size + SALT_LEN + IV_LEN) { "Corrupt backup" }
         require(data.copyOfRange(0, LEGACY_MAGIC.size).contentEquals(LEGACY_MAGIC)) {
             "Not a valid backup"
@@ -171,15 +193,26 @@ internal object BackupArchive {
         val salt = data.copyOfRange(offset, offset + SALT_LEN); offset += SALT_LEN
         val iv = data.copyOfRange(offset, offset + IV_LEN); offset += IV_LEN
         val cipherText = data.copyOfRange(offset, data.size)
-        return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(TAG_BITS, iv))
-            cipher.doFinal(cipherText)
-        } catch (e: Exception) {
-            throw BackupPasswordRequiredException(
-                "Cannot decrypt backup (wrong password or corrupt file)"
-            )
+        val candidates = listOfNotNull(
+            BUILTIN_PASSPHRASE,
+            password?.takeIf { it.isNotEmpty() }
+        ).distinct()
+        for (candidate in candidates) {
+            try {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(
+                    Cipher.DECRYPT_MODE,
+                    deriveKey(candidate, salt),
+                    GCMParameterSpec(TAG_BITS, iv)
+                )
+                return cipher.doFinal(cipherText)
+            } catch (e: Exception) {
+                // Wrong candidate; try the next one.
+            }
         }
+        throw BackupPasswordRequiredException(
+            "Cannot decrypt backup (wrong password or corrupt file)"
+        )
     }
 
     /** Legacy format-1 encryption, only for the `exportBytes` shim. */
