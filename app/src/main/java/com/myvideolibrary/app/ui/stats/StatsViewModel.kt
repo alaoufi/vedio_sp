@@ -44,7 +44,7 @@ class StatsViewModel @Inject constructor(
     private val extras = kotlinx.coroutines.flow.MutableStateFlow(StatsUiState())
 
     init {
-        androidx.lifecycle.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val videos = database.videoDao().getAllOnce()
                 val dayStart = java.util.Calendar.getInstance().apply {
