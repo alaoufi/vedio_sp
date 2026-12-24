@@ -33,28 +33,111 @@ class SettingsActivity : AppCompatActivity() {
     @javax.inject.Inject lateinit var backupManager: com.myvideolibrary.app.data.backup.BackupManager
 
 
-    /** Where to save a FULL backup (data + videos) — a file the user picks. */
-    private val fullBackupPicker = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri -> uri?.let { runFullBackup(it) } }
+    /**
+     * Full backups reuse one folder chosen once. Its SAF permission is taken
+     * persistably and the URI is committed synchronously, so later backups
+     * write there directly instead of asking for a directory every time.
+     */
+    private val manualBackupFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        if (!persistTreePermission(uri)) {
+            showBackupFolderPermissionLost()
+            return@registerForActivityResult
+        }
+        getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_MANUAL_BACKUP_TREE, uri.toString())
+            .commit()
+        runFullBackupToFolder(uri)
+    }
+
+    private fun persistTreePermission(uri: Uri): Boolean {
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+        return contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission && it.isWritePermission
+        }
+    }
+
+    private fun folderAccess(uri: Uri?): com.myvideolibrary.app.data.backup.BackupFolderAccess? {
+        uri ?: return null
+        val persisted = contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission && it.isWritePermission
+        }
+        val dir = runCatching {
+            androidx.documentfile.provider.DocumentFile.fromTreeUri(this, uri)
+        }.getOrNull()
+        return com.myvideolibrary.app.data.backup.BackupFolderAccess(
+            uri = uri.toString(),
+            persistedReadWrite = persisted,
+            exists = dir?.exists() == true && dir.isDirectory,
+            canWrite = dir?.canWrite() == true
+        )
+    }
+
+    private fun manualBackupFolderDecision():
+        com.myvideolibrary.app.data.backup.BackupFolderDecision {
+        val saved = getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE)
+            .getString(KEY_MANUAL_BACKUP_TREE, null)?.let(Uri::parse)
+        // Reuse the automatic-backup folder when no manual folder was chosen:
+        // the user already granted it persistably and must not be asked again.
+        return com.myvideolibrary.app.data.backup.BackupFolderPolicy.resolve(
+            listOf(folderAccess(saved), folderAccess(autoBackupManager.folderUri))
+        )
+    }
+
+    private fun showBackupFolderPermissionLost() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.backup)
+            .setMessage(R.string.backup_folder_permission_lost)
+            .setPositiveButton(R.string.backup_folder_choose_again) { _, _ ->
+                runCatching { manualBackupFolderPicker.launch(null) }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
 
     /** Quick (data + settings) or full (also the video files) backup. */
     private fun showBackupChoice() {
+        val decision = manualBackupFolderDecision()
+        val fullLabel = when (decision) {
+            is com.myvideolibrary.app.data.backup.BackupFolderDecision.Use ->
+                getString(
+                    R.string.backup_full_saved_folder,
+                    runCatching { folderLabel(Uri.parse(decision.uri)) }
+                        .getOrDefault(decision.uri)
+                )
+            else -> getString(R.string.backup_full)
+        }
+        val options = mutableListOf(getString(R.string.backup_quick), fullLabel)
+        // Changing the directory is an explicit action only; it is never
+        // requested as part of an ordinary backup.
+        if (decision !is com.myvideolibrary.app.data.backup.BackupFolderDecision.ChooseFirst) {
+            options += getString(R.string.backup_change_folder)
+        }
         AlertDialog.Builder(this)
             .setTitle(R.string.backup)
-            .setItems(arrayOf(getString(R.string.backup_quick), getString(R.string.backup_full))) { _, which ->
-                if (which == 0) viewModel.export()
-                else {
-                    val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.US)
-                        .format(java.util.Date())
-                    runCatching { fullBackupPicker.launch("mvl_full_$stamp.mvlbak") }
+            .setItems(options.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> viewModel.export()
+                    1 -> when (decision) {
+                        is com.myvideolibrary.app.data.backup.BackupFolderDecision.Use ->
+                            runFullBackupToFolder(Uri.parse(decision.uri))
+                        is com.myvideolibrary.app.data.backup.BackupFolderDecision.ChooseFirst ->
+                            runCatching { manualBackupFolderPicker.launch(null) }
+                        is com.myvideolibrary.app.data.backup.BackupFolderDecision.PermissionLost ->
+                            showBackupFolderPermissionLost()
+                    }
+                    2 -> runCatching { manualBackupFolderPicker.launch(null) }
                 }
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    private fun runFullBackup(uri: Uri) {
+    private fun runFullBackupToFolder(treeUri: Uri) {
         val pad = (24 * resources.displayMetrics.density).toInt()
         val text = android.widget.TextView(this).apply {
             textSize = 16f; text = "انتظر لحظات…"
@@ -76,15 +159,35 @@ class SettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    contentResolver.openOutputStream(uri, "w")?.use { out ->
-                        backupManager.writeFullArchive(out) { p ->
-                            runOnUiThread {
-                                bar.isIndeterminate = p.totalItems == 0
-                                bar.progress = p.percent
-                                text.text = backupCounterText(p)
+                    val dir = androidx.documentfile.provider.DocumentFile
+                        .fromTreeUri(this@SettingsActivity, treeUri)
+                        ?: error("مجلد النسخ غير متاح")
+                    if (!dir.exists() || !dir.canWrite()) {
+                        error("فُقدت صلاحية مجلد النسخ")
+                    }
+                    val stamp = java.text.SimpleDateFormat(
+                        "yyyy-MM-dd_HHmmss", java.util.Locale.US
+                    ).format(java.util.Date())
+                    var name = "mvl_manual_$stamp.mvlbak"
+                    if (dir.findFile(name) != null) {
+                        name = "mvl_manual_${stamp}_${System.currentTimeMillis() % 1000}.mvlbak"
+                    }
+                    val file = dir.createFile("application/octet-stream", name)
+                        ?: error("تعذر إنشاء ملف النسخة في المجلد المحفوظ")
+                    try {
+                        contentResolver.openOutputStream(file.uri, "w")?.use { out ->
+                            backupManager.writeFullArchive(out) { p ->
+                                runOnUiThread {
+                                    bar.isIndeterminate = p.totalItems == 0
+                                    bar.progress = p.percent
+                                    text.text = backupCounterText(p)
+                                }
                             }
-                        }
-                    } ?: error("Cannot open the chosen file")
+                        } ?: error("تعذر فتح ملف النسخة للكتابة")
+                    } catch (e: Exception) {
+                        runCatching { file.delete() }
+                        throw e
+                    }
                 }
             }
             progress.dismiss()
@@ -145,14 +248,8 @@ class SettingsActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            }
-            promptEnableAutoBackup(uri)
+            if (persistTreePermission(uri)) promptEnableAutoBackup(uri)
+            else showBackupFolderPermissionLost()
         }
     }
 
@@ -975,6 +1072,8 @@ class SettingsActivity : AppCompatActivity() {
     companion object {
         /** When true, Settings opens straight into the auto-backup setup dialog. */
         const val EXTRA_OPEN_AUTO_BACKUP = "open_auto_backup"
+        private const val BACKUP_PREFS = "mvl_backup_prefs"
+        private const val KEY_MANUAL_BACKUP_TREE = "manual_tree_uri"
 
         /** Intent that opens Settings directly on the auto-backup setup. */
         fun autoBackupIntent(context: android.content.Context) =
