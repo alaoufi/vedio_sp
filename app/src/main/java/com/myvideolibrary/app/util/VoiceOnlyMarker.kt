@@ -7,6 +7,7 @@ package com.myvideolibrary.app.util
  * before this mark existed are recognised by their old «… صوت» title suffix.
  */
 object VoiceOnlyMarker {
+    // Badge + file-info mark for voice-isolated clips.
     const val TAG = "صوت فقط"
 
     fun isVoiceOnly(title: String?, tags: String?): Boolean {
