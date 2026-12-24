@@ -652,8 +652,10 @@
     <string name="auto_backup_last_error">آخر محاولة فشلت: %1$s</string>
     <string name="auto_backup_media_status">نُسخ المقاطع في الجهاز: %1$d من %2$d</string>
     <string name="vocal_isolate">عزل الصوت</string>
-    <string name="vocal_title_suffix">صوت</string>
-    <string name="vocal_confirm">يُضاف مقطع جديد فيه الصوت البشري فقط، باسم المقطع ومعه كلمة «صوت». الموسيقى تُحذف ولا تُحفظ، والمقطع الأصلي يبقى كما هو.\n\nيعمل في الخلفية وقد يأخذ بضع دقائق حسب طول المقطع، وتتابع تقدّمه في الإشعارات.</string>
+    <string name="vocal_title_suffix">— صوت فقط</string>
+    <string name="vocal_only_badge">صوت فقط</string>
+    <string name="info_voice_only">الصوت: صوت فقط (بدون موسيقى)</string>
+    <string name="vocal_confirm">يُضاف مقطع جديد فيه الصوت البشري فقط، باسم المقطع ومعه «صوت فقط»، ويظهر مع المقاطع بشارة «صوت فقط». الموسيقى تُحذف ولا تُحفظ، والمقطع الأصلي يبقى كما هو.\n\nيعمل في الخلفية وقد يأخذ بضع دقائق حسب طول المقطع، وتتابع تقدّمه في الإشعارات.</string>
     <string name="vocal_confirm_first_time">أول مرة فقط: يُنزّل نموذج العزل (حوالي 67 ميجابايت) ويحتاج إنترنت، وبعدها يعمل بدون إنترنت.</string>
     <string name="vocal_start">ابدأ</string>
     <string name="vocal_started">بدأ عزل الصوت — تابع التقدّم في الإشعارات</string>
