@@ -322,9 +322,18 @@ class AutoBackupManager @Inject constructor(
         mirrorInline: Boolean = true,
         onProgress: BackupProgressCallback? = null
     ): kotlin.Result<Unit> = kotlin.runCatching {
+        val destination = folderUri?.let { tree ->
+            runCatching {
+                DocumentFile.fromTreeUri(context, tree)?.name
+            }.getOrNull() ?: tree.lastPathSegment
+        } ?: "مجلد النسخ"
         val emit: BackupProgressCallback = { progress ->
-            _backupProgress.value = progress
-            onProgress?.invoke(progress)
+            val enriched = progress.copy(
+                destinationLabel = progress.destinationLabel
+                    .ifBlank { destination }
+            )
+            _backupProgress.value = enriched
+            onProgress?.invoke(enriched)
         }
         emit(BackupProgress("export", 0, 0, "انتظر لحظات…"))
         val tree = folderUri ?: error("No backup folder chosen")
@@ -474,7 +483,17 @@ class AutoBackupManager @Inject constructor(
             doneClips++
             val progress = BackupProgress(
                 "mirror", 0, 0, v.title,
-                completedItems = doneClips, totalItems = clips.size
+                completedItems = doneClips, totalItems = clips.size,
+                destinationLabel = (folderUri?.let { tree ->
+                    runCatching {
+                        DocumentFile.fromTreeUri(context, tree)?.name
+                    }.getOrNull()
+                } ?: "مجلد النسخ") + "/$MIRROR_DIR",
+                currentName = v.localPath?.substringAfterLast('/')
+                    ?.takeIf { it.isNotBlank() } ?: v.title,
+                currentItemNumber = doneClips,
+                currentCompletedBytes = v.fileSize.coerceAtLeast(0),
+                currentTotalBytes = v.fileSize.coerceAtLeast(0)
             )
             _backupProgress.value = progress
             onProgress?.invoke(progress)
