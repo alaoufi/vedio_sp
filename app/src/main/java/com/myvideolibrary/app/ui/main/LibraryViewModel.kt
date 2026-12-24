@@ -80,7 +80,8 @@ class LibraryViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext
     private val appContext: android.content.Context,
     private val storageManager: com.myvideolibrary.app.util.StorageManager,
-    private val thumbnailGenerator: com.myvideolibrary.app.util.ThumbnailGenerator
+    private val thumbnailGenerator: com.myvideolibrary.app.util.ThumbnailGenerator,
+    private val recoveryManager: com.myvideolibrary.app.data.repository.RecoveryManager
 ) : ViewModel() {
 
     /** One-shot: number of device items imported (null when consumed). */
@@ -345,6 +346,41 @@ class LibraryViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
     init {
+        // Voice-only clips must appear with the clips: re-add any whose row
+        // never landed (marker recovery, every open), and once after this
+        // update surface the ones isolated before it — a hidden/protected
+        // category excluded them from the general view, and an old sort
+        // position buried them among hundreds of clips.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { recoveryManager.recoverVoiceOnlyMarkers() }
+            val prefs = appContext.getSharedPreferences("library_repairs", android.content.Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("voice_only_surfaced_v1", false)) {
+                runCatching {
+                    val settings = settingsRepository.getSettings()
+                    val blocked =
+                        com.myvideolibrary.app.util.CategorySecurity.parseHidden(settings.hiddenCategories) +
+                        com.myvideolibrary.app.util.CategorySecurity.protectedNames(settings.categoryPasswords)
+                    val now = System.currentTimeMillis()
+                    for (v in videoRepository.getAllVideos()) {
+                        if (!com.myvideolibrary.app.util.VoiceOnlyMarker.isVoiceOnly(v.title, v.tags)) continue
+                        val surface = com.myvideolibrary.app.util.VoiceOnlyMarker
+                            .surfaceCategory(v.category, blocked)
+                        videoRepository.updateVideo(
+                            v.copy(
+                                category = surface,
+                                folderId = if (surface == null && v.category != null) null else v.folderId,
+                                tags = com.myvideolibrary.app.util.VoiceOnlyMarker.withTag(v.tags),
+                                isLocked = false,
+                                isPrivate = false,
+                                lastPlayedDate = now,
+                                sortIndex = maxOf(v.sortIndex, now)
+                            )
+                        )
+                    }
+                    prefs.edit().putBoolean("voice_only_surfaced_v1", true).apply()
+                }
+            }
+        }
         // Rebuild the paging query whenever any filter or the persisted sort changes.
         viewModelScope.launch {
             combine(
@@ -397,6 +433,19 @@ class LibraryViewModel @Inject constructor(
     fun toggleShowHidden() { _showHidden.value = !_showHidden.value }
 
     fun setSearch(text: String) { _search.value = text }
+
+    /** Every filter off — the whole library, so a just-added clip is visible. */
+    fun clearAllFilters() {
+        _search.value = ""
+        _folderFilter.value = null
+        _favoritesOnly.value = false
+        _sourceFilters.value = emptySet()
+        _protectedMode.value = false
+        _categoryFilters.value = emptySet()
+        _mediaTypeFilters.value = emptySet()
+        _tagFilters.value = emptySet()
+        _continueOnly.value = false
+    }
 
     fun setFolderFilter(folderId: Long?) { _folderFilter.value = folderId }
 
