@@ -36,7 +36,7 @@ android {
     applicationVariants.all {
         outputs.all {
             (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl)
-                .outputFileName = "vedio_lb.apk"
+                .outputFileName = "vedio_lb_trial.apk"
         }
     }
 
