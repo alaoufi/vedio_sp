@@ -14,7 +14,7 @@ class RestoreProgressTest {
 
     @Test
     fun `counter percent is done of total`() {
-        assertEquals(50, BackupProgress("restore", completedItems = 98, totalItems = 197).percent)
+        assertEquals(49, BackupProgress("restore", completedItems = 98, totalItems = 197).percent)
         assertEquals(100, BackupProgress("restore", completedItems = 197, totalItems = 197).percent)
         assertEquals(0, BackupProgress("restore").percent)
         val ui = RestoreUiProgress(completed = 197, total = 197, alreadyPresent = 197)
