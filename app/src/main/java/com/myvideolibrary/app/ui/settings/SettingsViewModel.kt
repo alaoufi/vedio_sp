@@ -4,7 +4,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bumptech.glide.Glide
+import com.myvideolibrary.app.data.backup.BackupDiff
 import com.myvideolibrary.app.data.backup.BackupManager
+import com.myvideolibrary.app.data.backup.BackupPasswordRequiredException
 import com.myvideolibrary.app.data.model.AppTheme
 import com.myvideolibrary.app.data.repository.SettingsRepository
 import com.myvideolibrary.app.security.SecurityManager
@@ -160,12 +162,37 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun restore(uri: Uri, password: String) {
+    /**
+     * Inspects a chosen backup before any restore. A plain (passwordless)
+     * backup goes straight to [onReady] with its diff; the password is
+     * requested via [onPasswordRequired] only when the file is actually
+     * encrypted. Nothing is touched during inspection.
+     */
+    fun inspectRestore(
+        uri: Uri,
+        password: String?,
+        onReady: (BackupDiff) -> Unit,
+        onPasswordRequired: () -> Unit
+    ) {
         viewModelScope.launch {
             try {
-                val count = backupManager.restore(uri, password)
+                val inspection = backupManager.inspect(uri, password)
+                onReady(backupManager.diff(inspection))
+            } catch (e: BackupPasswordRequiredException) {
+                onPasswordRequired()
+            } catch (e: Exception) {
+                postMessage(context.getString(com.myvideolibrary.app.R.string.backup_restore_failed))
+            }
+        }
+    }
+
+    fun restore(uri: Uri, password: String?) {
+        viewModelScope.launch {
+            try {
+                val result = backupManager.restoreFull(uri, password)
                 postMessage(context.getString(
-                    com.myvideolibrary.app.R.string.backup_restored, count
+                    com.myvideolibrary.app.R.string.backup_restored,
+                    result.insertedVideos + result.alreadyPresentVideos
                 ))
                 refresh()
             } catch (e: Exception) {
