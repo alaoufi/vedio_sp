@@ -41,6 +41,7 @@ class VocalIsolationWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
     private val videoDao: VideoDao,
+    private val settingsRepository: com.myvideolibrary.app.data.repository.SettingsRepository,
     private val storageManager: StorageManager,
     private val okHttpClient: OkHttpClient
 ) : CoroutineWorker(appContext, params) {
@@ -169,6 +170,20 @@ class VocalIsolationWorker @AssistedInject constructor(
             }
             val durationMs = frames * 1000 / MdxSeparator.SAMPLE_RATE
             val newTitle = uniqueTitle("$title ${ctx.getString(R.string.vocal_title_suffix)}")
+            // Marker beside the file until the row is verified in the library:
+            // if the process dies between file and row, startup recovery
+            // re-adds it as «صوت فقط» instead of leaving an invisible orphan.
+            val marker = File(finalFile.absolutePath + MARKER_SUFFIX)
+            runCatching { marker.writeText(newTitle) }
+            // A hidden/protected category excludes clips from the general
+            // library view — the voice copy must appear with the clips.
+            val settings = runCatching { settingsRepository.getSettings() }.getOrNull()
+            val blocked = if (settings == null) emptySet() else
+                com.myvideolibrary.app.util.CategorySecurity.parseHidden(settings.hiddenCategories) +
+                com.myvideolibrary.app.util.CategorySecurity.protectedNames(settings.categoryPasswords)
+            val surfaceCategory =
+                com.myvideolibrary.app.util.VoiceOnlyMarker.surfaceCategory(video.category, blocked)
+            val now = System.currentTimeMillis()
             val newId = videoDao.insert(
                 VideoEntity(
                     title = newTitle,
@@ -184,13 +199,24 @@ class VocalIsolationWorker @AssistedInject constructor(
                     sourceUrl = video.sourceUrl,
                     duration = durationMs,
                     fileSize = finalFile.length(),
-                    category = video.category,
-                    folderId = video.folderId,
+                    category = surfaceCategory,
+                    folderId = if (surfaceCategory == null && video.category != null) null else video.folderId,
                     tags = com.myvideolibrary.app.util.VoiceOnlyMarker.withTag(video.tags),
-                    createdDate = System.currentTimeMillis(),
+                    createdDate = now,
+                    // Surface at the top of the library immediately, whatever
+                    // the current sort (last-played / custom / date-added).
+                    lastPlayedDate = now,
+                    isLocked = false,
+                    isPrivate = false,
+                    sortIndex = now,
                     contentHash = "${finalFile.length()}_$durationMs"
                 )
             )
+            // Never report success for a clip that is not actually in the library.
+            if (videoDao.getById(newId) == null) {
+                return@withContext fail(notifId, title, dir, ctx.getString(R.string.vocal_not_in_library))
+            }
+            marker.delete()
             dir.deleteRecursively()
             done(notifId, title, ctx.getString(R.string.vocal_done))
             com.myvideolibrary.app.data.backup.AutoBackupManager.scheduleSoon(ctx)
@@ -300,6 +326,7 @@ class VocalIsolationWorker @AssistedInject constructor(
         const val KEY_NEW_TITLE = "new_title"
         const val KEY_ERROR = "error"
         const val KEY_STRENGTH = "strength"
+        const val MARKER_SUFFIX = ".voiceonly"
         private const val CHANNEL = "voice_isolation"
         private const val NOTIF_BASE = 700_000
         private const val MIN_TOTAL_RAM = 3L * 1024 * 1024 * 1024
