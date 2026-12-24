@@ -126,6 +126,8 @@ class VideoPagingAdapter(
             binding.favoriteIcon.isVisible = !obscured
             binding.lockIcon.isVisible = obscured
             binding.linkBadge.isVisible = video.isLinkOnly && !obscured
+            binding.voiceOnlyBadge.isVisible = !obscured &&
+                com.myvideolibrary.app.util.VoiceOnlyMarker.isVoiceOnly(video.title, video.tags)
             binding.duration.isVisible = video.duration > 0 && !obscured
             if (obscured) binding.category.isVisible = false else bindCategory(binding.category, video)
             if (obscured) binding.watchProgress.isVisible = false
@@ -169,6 +171,8 @@ class VideoPagingAdapter(
             }
             binding.lockIcon.isVisible = obscured
             binding.linkBadge.isVisible = video.isLinkOnly && !obscured
+            binding.voiceOnlyBadge.isVisible = !obscured &&
+                com.myvideolibrary.app.util.VoiceOnlyMarker.isVoiceOnly(video.title, video.tags)
             binding.duration.isVisible = video.duration > 0 && !obscured
             binding.size.isVisible = !video.isLinkOnly && !obscured
             binding.favoriteIcon.isVisible = !obscured
