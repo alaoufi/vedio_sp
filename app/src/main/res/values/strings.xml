@@ -685,8 +685,10 @@
     <string name="auto_backup_last_error">Last attempt failed: %1$s</string>
     <string name="auto_backup_media_status">Clip copies on the phone: %1$d of %2$d</string>
     <string name="vocal_isolate">Isolate voice</string>
-    <string name="vocal_title_suffix">صوت</string>
-    <string name="vocal_confirm">A new clip with only the human voice is added, named after the clip plus «صوت». The music is dropped, not saved; the original clip stays as it is.\n\nRuns in the background and can take a few minutes depending on the clip length; follow it in the notifications.</string>
+    <string name="vocal_title_suffix">— صوت فقط</string>
+    <string name="vocal_only_badge">Voice only</string>
+    <string name="info_voice_only">Audio: voice only (no music)</string>
+    <string name="vocal_confirm">A new clip with only the human voice is added, named after the clip plus «صوت فقط» (voice only), shown with the clips with a voice-only badge. The music is dropped, not saved; the original clip stays as it is.\n\nRuns in the background and can take a few minutes depending on the clip length; follow it in the notifications.</string>
     <string name="vocal_confirm_first_time">First time only: the isolation model (about 67 MB) is downloaded, which needs internet. After that it works offline.</string>
     <string name="vocal_start">Start</string>
     <string name="vocal_started">Voice isolation started — follow it in the notifications</string>
