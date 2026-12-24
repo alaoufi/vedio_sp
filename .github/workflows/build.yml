@@ -70,7 +70,7 @@ jobs:
             emulator.log
           if-no-files-found: ignore
 
-      - name: Remove old APK assets (renamed to vedio_lb.apk)
+      - name: Remove old APK assets (renamed to vedio_lb_trial.apk)
         if: success()
         run: |
           gh release delete-asset apk-latest app-debug.apk -y || true
@@ -82,20 +82,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Write version.json (authoritative version source for the updater)
-        if: success()
-        run: |
-          echo '{"version":"1.0.${{ env.APP_BUILD }}","build":${{ env.APP_BUILD }},"url":"https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb.apk"}' > version.json
 
       - name: Publish APK to a Release (direct link)
         if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: My Video Library — v1.0.${{ env.APP_BUILD }}
+          name: My Video Library Trial — v1.0.${{ env.APP_BUILD }}
           body: |
-            Version 1.0.${{ env.APP_BUILD }} (debug), rebuilt automatically on each push.
-            Direct link: https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb.apk
+            Trial version 1.0.${{ env.APP_BUILD }} (debug, side-by-side .trial), rebuilt automatically on each push.
+            Direct link: https://github.com/${{ github.repository }}/releases/download/apk-latest/vedio_lb_trial.apk
           files: |
             app/build/outputs/apk/debug/*.apk
-            version.json

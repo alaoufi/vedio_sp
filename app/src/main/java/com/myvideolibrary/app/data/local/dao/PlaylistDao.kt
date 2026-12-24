@@ -74,4 +74,14 @@ interface PlaylistDao {
 
     @Query("DELETE FROM playlists")
     suspend fun deleteAllPlaylists()
+    /** All playlists in one shot (used by backup export/diff). */
+    @Query("SELECT * FROM playlists ORDER BY created_date ASC")
+    suspend fun getAllOnce(): List<PlaylistEntity>
+
+    /** All playlist memberships in one shot (used by backup export/diff). */
+    @Query(
+        "SELECT * FROM playlist_videos " +
+            "ORDER BY playlist_id ASC, position ASC"
+    )
+    suspend fun getAllMembershipsOnce(): List<PlaylistVideoEntity>
 }

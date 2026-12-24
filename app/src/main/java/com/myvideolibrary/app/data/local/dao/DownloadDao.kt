@@ -58,7 +58,7 @@ interface DownloadDao {
 
     // ---- Backup / restore ----
 
-    @Query("SELECT * FROM downloads")
+    @Query("SELECT * FROM downloads ORDER BY download_date ASC")
     suspend fun getAllOnce(): List<DownloadEntity>
 
     @Query("UPDATE downloads SET video_id = :videoId WHERE id = :id")

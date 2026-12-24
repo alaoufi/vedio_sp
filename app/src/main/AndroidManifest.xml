@@ -250,6 +250,15 @@
         <receiver
             android:name=".util.InstallResultReceiver"
             android:exported="false" />
+            <service
+            android:name=".data.backup.RestoreService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+            <service
+            android:name=".compress.BatchCompressService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

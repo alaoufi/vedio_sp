@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="download_wrong_payload">The server returned an image or an error page instead of the requested media. Please retry.</string>
-    <string name="app_name">Media Library</string>
+    <string name="app_name">Video Library Trial</string>
 
     <!-- Tabs / YouTube -->
     <string name="tab_library">Library</string>

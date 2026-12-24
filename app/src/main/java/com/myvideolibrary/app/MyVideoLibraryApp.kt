@@ -67,6 +67,8 @@ class MyVideoLibraryApp : Application(), Configuration.Provider {
         // Self-heal: if the library was wiped but an external auto-backup exists,
         // restore it automatically so categories/titles/settings come back.
         appScope.launch { runCatching { autoBackupManager.autoRestoreIfEmpty() } }
+        // One parallel backup, overwritten atomically after every library change.
+        autoBackupManager.startParallelWatch()
         // Register the Direct Share target so the app appears in the share sheet's top row.
         com.myvideolibrary.app.ui.share.ShareShortcuts.publish(this)
     }

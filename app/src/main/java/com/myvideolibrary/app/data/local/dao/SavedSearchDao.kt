@@ -25,7 +25,7 @@ interface SavedSearchDao {
 
     // ---- Backup / restore ----
 
-    @Query("SELECT * FROM saved_searches")
+    @Query("SELECT * FROM saved_searches ORDER BY created_date ASC")
     suspend fun getAllOnce(): List<SavedSearchEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

@@ -32,9 +32,6 @@ class SettingsActivity : AppCompatActivity() {
     @javax.inject.Inject lateinit var recoveryManager: com.myvideolibrary.app.data.repository.RecoveryManager
     @javax.inject.Inject lateinit var backupManager: com.myvideolibrary.app.data.backup.BackupManager
 
-    private val restoreFlow: RestoreFlow by lazy {
-        RestoreFlow(this, backupManager, autoBackupManager) { restorePicker.launch(arrayOf("*/*")) }
-    }
 
     /** Where to save a FULL backup (data + videos) — a file the user picks. */
     private val fullBackupPicker = registerForActivityResult(
@@ -84,7 +81,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private val restorePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { restoreFlow.confirm(it) } }
+    ) { uri -> uri?.let { inspectRestore(it, null) } }
 
     /** Picks the folder to scan when recovering clips (e.g. the user's vedio_sp folder). */
     private val recoveryFolderPicker = registerForActivityResult(
@@ -101,7 +98,6 @@ class SettingsActivity : AppCompatActivity() {
             runRecovery(uri.toString())
         }
     }
-
     /** Picks the external folder that automatic backups are written to. */
     private val backupFolderPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -199,7 +195,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.saveLocationRow.setOnClickListener { showSaveLocationDialog() }
         binding.clearCacheRow.setOnClickListener { viewModel.clearCache() }
         binding.backupRow.setOnClickListener { showBackupChoice() }
-        binding.restoreRow.setOnClickListener { restoreFlow.start() }
+        binding.restoreRow.setOnClickListener { restorePicker.launch(arrayOf("*/*")) }
         binding.autoBackupRow.setOnClickListener { showAutoBackupDialog() }
         binding.recoverRow.setOnClickListener { confirmRecoverFromStorage() }
         renderAutoBackup()
@@ -429,12 +425,65 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private var restoreDialog: AlertDialog? = null
+    private var restoreBar: android.widget.ProgressBar? = null
+    private var restoreText: android.widget.TextView? = null
+
     private fun observe() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collectLatest { render(it) }
             }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                com.myvideolibrary.app.data.backup.RestoreService.state
+                    .collectLatest { showRestoreProgress(it) }
+            }
+        }
+    }
+
+    /** Counter dialog: done of total + percent; background keeps the notification. */
+    private fun showRestoreProgress(
+        ui: com.myvideolibrary.app.data.backup.RestoreUiProgress?
+    ) {
+        if (ui == null) { restoreDialog?.dismiss(); restoreDialog = null; return }
+        if (restoreDialog == null) {
+            val pad = (24 * resources.displayMetrics.density).toInt()
+            restoreText = android.widget.TextView(this).apply { textSize = 16f }
+            restoreBar = android.widget.ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal
+            ).apply { max = 100 }
+            val box = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(pad, pad, pad, pad)
+                addView(restoreText)
+                addView(restoreBar)
+            }
+            restoreDialog = AlertDialog.Builder(this)
+                .setTitle(R.string.restore_title)
+                .setView(box)
+                .setCancelable(false)
+                // Leaving is safe: the foreground service + notification continue.
+                .setNegativeButton("في الخلفية") { _, _ ->
+                    restoreDialog?.dismiss(); restoreDialog = null
+                }
+                .setPositiveButton("إغلاق", null)
+                .create()
+            restoreDialog?.show()
+        }
+        restoreBar?.progress = ui.percent
+        restoreBar?.isIndeterminate = ui.running && ui.total == 0
+        restoreText?.text = ui.finishedMessage ?: ui.counterText
+        restoreDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            isEnabled = !ui.running
+            setOnClickListener {
+                restoreDialog?.dismiss(); restoreDialog = null
+                com.myvideolibrary.app.data.backup.RestoreService.clearFinished()
+                viewModel.refresh()
+            }
+        }
+        restoreDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = ui.running
     }
 
     private fun render(state: SettingsUiState) {
@@ -720,6 +769,68 @@ class SettingsActivity : AppCompatActivity() {
             .setNegativeButton(R.string.cancel) { _, _ -> viewModel.refresh() }
             .setOnCancelListener { viewModel.refresh() }
             .show()
+    }
+
+    /**
+     * Plain backups are inspected and previewed directly; a password is
+     * asked only when inspection proves the file is encrypted.
+     */
+    private fun inspectRestore(uri: Uri, password: String?) {
+        viewModel.inspectRestore(
+            uri = uri,
+            password = password,
+            onReady = { diff -> confirmRestore(uri, password, diff) },
+            onPasswordRequired = { promptRestorePassword(uri) }
+        )
+    }
+
+    private fun confirmRestore(
+        uri: Uri,
+        password: String?,
+        diff: com.myvideolibrary.app.data.backup.BackupDiff
+    ) {
+        val date = if (diff.backupCreatedAt > 0) {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(diff.backupCreatedAt))
+        } else "—"
+        val message = "تاريخ النسخة: $date\n" +
+            "في النسخة: ${diff.backup.videos} فيديو، ${diff.backup.folders} مجلد، " +
+            "${diff.backup.playlists} قائمة\n" +
+            "الحالية: ${diff.current.videos} فيديو، ${diff.current.folders} مجلد، " +
+            "${diff.current.playlists} قائمة\n" +
+            "جديد سيُضاف: ${diff.newVideos} فيديو، ${diff.newFolders} مجلد، " +
+            "${diff.newPlaylists} قائمة\n" +
+            "موجود أصلًا ولن يتضاعف: ${diff.alreadyPresentVideos} فيديو\n" +
+            (if (diff.missingMediaVideos > 0)
+                "تنبيه: ${diff.missingMediaVideos} ملفًا غير داخل النسخة؛ ستبحث التجريبية عنها في مجلدات الجهاز المشتركة وتنسخها، وما كان في تخزين الأصلية الخاص لن يصل إلا بأرشيف كامل بالملفات.\n"
+            else "") +
+            "ستُؤخذ نسخة «قبل الاستعادة» مؤرخة أولًا، ولن تُحذف بيانات حالية."
+        AlertDialog.Builder(this)
+            .setTitle(R.string.restore_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.restore) { _, _ ->
+                viewModel.restore(uri, password)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun promptRestorePassword(uri: Uri) {
+        val input = passwordField()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.restore_title)
+            .setMessage(R.string.restore_message)
+            .setView(input)
+            .setPositiveButton(R.string.restore) { _, _ ->
+                inspectRestore(uri, input.text.toString())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun passwordField(): EditText = EditText(this).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        hint = getString(R.string.backup_password_hint)
     }
 
     companion object {

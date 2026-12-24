@@ -36,6 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun settingsDao(): SettingsDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun savedSearchDao(): SavedSearchDao
+    abstract fun libraryCountDao(): com.myvideolibrary.app.data.local.dao.LibraryCountDao
 
     companion object {
         const val DATABASE_NAME = "my_video_library.db"

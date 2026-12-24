@@ -4,7 +4,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bumptech.glide.Glide
+import com.myvideolibrary.app.data.backup.BackupDiff
 import com.myvideolibrary.app.data.backup.BackupManager
+import com.myvideolibrary.app.data.backup.BackupPasswordRequiredException
 import com.myvideolibrary.app.data.model.AppTheme
 import com.myvideolibrary.app.data.repository.SettingsRepository
 import com.myvideolibrary.app.security.SecurityManager
@@ -173,6 +175,37 @@ class SettingsViewModel @Inject constructor(
             } catch (e: Exception) {
                 postMessage(e.message ?: "Backup failed")
             }
+        }
+    }
+
+    /**
+     * Inspects a chosen backup before any restore. A plain (passwordless)
+     * backup goes straight to [onReady] with its diff; the password is
+     * requested via [onPasswordRequired] only when the file is actually
+     * encrypted. Nothing is touched during inspection.
+     */
+    fun inspectRestore(
+        uri: Uri,
+        password: String?,
+        onReady: (BackupDiff) -> Unit,
+        onPasswordRequired: () -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val inspection = backupManager.inspect(uri, password)
+                onReady(backupManager.diff(inspection))
+            } catch (e: BackupPasswordRequiredException) {
+                onPasswordRequired()
+            } catch (e: Exception) {
+                postMessage(context.getString(com.myvideolibrary.app.R.string.backup_restore_failed))
+            }
+        }
+    }
+
+    /** Runs in a foreground service: counter in-app + notification in background. */
+    fun restore(uri: Uri, password: String?) {
+        if (!com.myvideolibrary.app.data.backup.RestoreService.start(context, uri, password)) {
+            postMessage("الاستعادة شغالة أصلًا")
         }
     }
 

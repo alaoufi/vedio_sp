@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="download_wrong_payload">أعاد الخادم صورة أو صفحة خطأ بدل المقطع المطلوب. يرجى إعادة المحاولة.</string>
-    <string name="app_name">مكتبة الوسائط</string>
+    <string name="app_name">مكتبة الفيديو تجريبي</string>
 
     <!-- Tabs / YouTube -->
     <string name="tab_library">المكتبة</string>

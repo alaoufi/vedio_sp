@@ -17,7 +17,7 @@ android {
         // Overridable from CI (e.g. -PversionCode=42 -PversionName=1.0.42) so each
         // auto-built APK carries a distinct, visible version.
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "1.0.0"
+        versionName = (project.findProperty("versionName") as String?) ?: "1.1.0-trial"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -36,7 +36,7 @@ android {
     applicationVariants.all {
         outputs.all {
             (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl)
-                .outputFileName = "vedio_lb.apk"
+                .outputFileName = "vedio_lb_trial.apk"
         }
     }
 
@@ -62,11 +62,10 @@ android {
         }
         debug {
             isMinifyEnabled = false
-            // Keep the ".debug" applicationId so a new build UPDATES the already
-            // installed app in place (same package + same signing key) instead of
-            // installing as a second, empty app. No "-debug" version suffix, so the
-            // version still reads clean as 1.0.x.
-            applicationIdSuffix = ".debug"
+            // Trial side-by-side: ".trial" installs BESIDE the current app, never over
+            // it, so current data is untouched. Same committed signing key, so
+            // later trial builds update the trial in place without uninstall.
+            applicationIdSuffix = ".trial"
             signingConfig = signingConfigs.getByName("debug")
         }
     }
