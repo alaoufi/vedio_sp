@@ -55,15 +55,36 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun runFullBackup(uri: Uri) {
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val text = android.widget.TextView(this).apply {
+            textSize = 16f; text = "انتظر لحظات…"
+        }
+        val bar = android.widget.ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply { max = 100; isIndeterminate = true }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            addView(text); addView(bar)
+        }
         val progress = AlertDialog.Builder(this)
-            .setMessage(R.string.backup_full_running)
+            .setTitle(R.string.backup)
+            .setView(box)
             .setCancelable(false)
+            .setNegativeButton("في الخلفية") { _, _ -> }
             .show()
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    contentResolver.openOutputStream(uri, "w")?.use { backupManager.writeFullArchive(it) }
-                        ?: error("Cannot open the chosen file")
+                    contentResolver.openOutputStream(uri, "w")?.use { out ->
+                        backupManager.writeFullArchive(out) { p ->
+                            runOnUiThread {
+                                bar.isIndeterminate = p.totalItems == 0
+                                bar.progress = p.percent
+                                text.text = backupCounterText(p)
+                            }
+                        }
+                    } ?: error("Cannot open the chosen file")
                 }
             }
             progress.dismiss()
@@ -72,10 +93,31 @@ class SettingsActivity : AppCompatActivity() {
                 .setMessage(result.fold(
                     { s -> getString(R.string.backup_full_done, s.archivedVideos, s.videos, s.missingVideos,
                         com.myvideolibrary.app.util.Formatters.fileSize(s.mediaBytes)) },
-                    { e -> getString(R.string.backup_full_failed, e.message ?: e.javaClass.simpleName) }
+                    { e ->
+                        "فشل النسخ الاحتياطي: " +
+                            com.myvideolibrary.app.data.backup.arabicBackupError(e)
+                    }
                 ))
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
+        }
+    }
+
+    private fun backupCounterText(
+        p: com.myvideolibrary.app.data.backup.BackupProgress
+    ): String {
+        val size = { bytes: Long ->
+            com.myvideolibrary.app.util.Formatters.fileSize(bytes)
+        }
+        return when {
+            p.totalItems > 0 && p.totalBytes > 0 ->
+                "${p.completedItems} من ${p.totalItems} مقطعًا (${p.percent}%)" +
+                    "\n${size(p.completedBytes)} من ${size(p.totalBytes)}" +
+                    if (p.message.isNotBlank()) "\n${p.message}" else ""
+            p.totalItems > 0 ->
+                "${p.completedItems} من ${p.totalItems} (${p.percent}%)" +
+                    if (p.message.isNotBlank()) "\n${p.message}" else ""
+            else -> "انتظر لحظات…"
         }
     }
 
@@ -347,7 +389,15 @@ class SettingsActivity : AppCompatActivity() {
                 ?: getString(R.string.auto_backup_never)
             val sb = StringBuilder(getString(R.string.auto_backup_on_format, folder, last))
             autoBackupManager.lastResult?.takeIf { it != com.myvideolibrary.app.data.backup.AutoBackupManager.RESULT_OK }
-                ?.let { sb.append("\n").append(getString(R.string.auto_backup_last_error, it)) }
+                ?.let {
+                    sb.append("\n").append(
+                        getString(
+                            R.string.auto_backup_last_error,
+                            com.myvideolibrary.app.data.backup
+                                .arabicBackupErrorText(it)
+                        )
+                    )
+                }
             val total = autoBackupManager.mediaTotal
             if (total >= 0) sb.append("\n").append(getString(R.string.auto_backup_media_status, autoBackupManager.mediaSafe, total))
             sb.toString()
@@ -409,19 +459,63 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun runBackupNow() {
-        Toast.makeText(this, R.string.auto_backup_running, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            // The clip files are copied in the background (it can take minutes the
-            // first time); the status line shows how many are already safe.
-            val result = autoBackupManager.backupNow(mirrorInline = false)
-            renderAutoBackup()
-            launch {
-                while (autoBackupManager.isMirroring) { kotlinx.coroutines.delay(2000); renderAutoBackup() }
-                renderAutoBackup()
+        if (!autoBackupManager.startBackupNow()) {
+            Toast.makeText(
+                this, "النسخ الاحتياطي شغال أصلًا", Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val text = android.widget.TextView(this).apply {
+            textSize = 16f; text = "انتظر لحظات…"
+        }
+        val bar = android.widget.ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply { max = 100; isIndeterminate = true }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            addView(text); addView(bar)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.auto_backup)
+            .setView(box)
+            .setCancelable(false)
+            // Dismissing is safe: the manager scope keeps copying.
+            .setNegativeButton("في الخلفية") { _, _ -> }
+            .show()
+        val collectJob = lifecycleScope.launch {
+            autoBackupManager.backupProgress.collectLatest { p ->
+                if (p != null) {
+                    bar.isIndeterminate = p.totalItems == 0
+                    bar.progress = p.percent
+                    text.text = backupCounterText(p)
+                }
+                if (!autoBackupManager.isBackupRunning && p == null) {
+                    dialog.dismiss()
+                    renderAutoBackup()
+                    val ok = autoBackupManager.lastResult ==
+                        com.myvideolibrary.app.data.backup
+                            .AutoBackupManager.RESULT_OK
+                    val msg = if (ok) getString(R.string.auto_backup_done)
+                    else getString(
+                        R.string.auto_backup_failed,
+                        com.myvideolibrary.app.data.backup
+                            .arabicBackupErrorText(autoBackupManager.lastResult)
+                    )
+                    Toast.makeText(
+                        this@SettingsActivity, msg, Toast.LENGTH_LONG
+                    ).show()
+                    throw kotlinx.coroutines.CancellationException()
+                }
             }
-            val msg = if (result.isSuccess) getString(R.string.auto_backup_done)
-            else getString(R.string.auto_backup_failed, autoBackupManager.lastResult ?: "")
-            Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
+        }
+        collectJob.invokeOnCompletion { }
+        lifecycleScope.launch {
+            while (autoBackupManager.isMirroring) {
+                kotlinx.coroutines.delay(2000); renderAutoBackup()
+            }
+            renderAutoBackup()
         }
     }
 
@@ -486,7 +580,44 @@ class SettingsActivity : AppCompatActivity() {
         restoreDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = ui.running
     }
 
+    private var manualBackupDialog: AlertDialog? = null
+    private var manualBackupBar: android.widget.ProgressBar? = null
+    private var manualBackupText: android.widget.TextView? = null
+
+    private fun showManualBackupProgress(
+        p: com.myvideolibrary.app.data.backup.BackupProgress?
+    ) {
+        if (p == null) {
+            manualBackupDialog?.dismiss(); manualBackupDialog = null; return
+        }
+        if (manualBackupDialog == null) {
+            val pad = (24 * resources.displayMetrics.density).toInt()
+            manualBackupText = android.widget.TextView(this).apply { textSize = 16f }
+            manualBackupBar = android.widget.ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal
+            ).apply { max = 100 }
+            val box = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(pad, pad, pad, pad)
+                addView(manualBackupText); addView(manualBackupBar)
+            }
+            manualBackupDialog = AlertDialog.Builder(this)
+                .setTitle(R.string.backup)
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton("في الخلفية") { _, _ ->
+                    manualBackupDialog?.dismiss(); manualBackupDialog = null
+                }
+                .create()
+            manualBackupDialog?.show()
+        }
+        manualBackupBar?.progress = p.percent
+        manualBackupBar?.isIndeterminate = p.totalItems == 0
+        manualBackupText?.text = backupCounterText(p)
+    }
+
     private fun render(state: SettingsUiState) {
+        showManualBackupProgress(state.backupProgress)
         binding.themeValue.text = when (state.theme) {
             AppTheme.SYSTEM -> getString(R.string.theme_system)
             AppTheme.LIGHT -> getString(R.string.theme_light)

@@ -209,12 +209,15 @@ class BackupManager @Inject constructor(
      * public tier (sensitive settings omitted, restore keeps the
      * device's), or a user password to encrypt with that instead.
      */
-    suspend fun export(password: String = DEFAULT_PASSWORD): File {
+    suspend fun export(
+        password: String = DEFAULT_PASSWORD,
+        onProgress: BackupProgressCallback? = null
+    ): File {
         val dest = File(
             storageManager.backupsDir,
             BackupNaming.name(BackupNaming.Kind.MANUAL, System.currentTimeMillis())
         )
-        val file = exportFull(dest, password.ifEmpty { null }, "manual").file
+        val file = exportFull(dest, password.ifEmpty { null }, "manual", onProgress).file
         rotateLocal(BackupNaming.Kind.MANUAL, KEEP_MANUAL_LOCAL)
         return file
     }
@@ -266,6 +269,13 @@ class BackupManager @Inject constructor(
         var totalCover = 0L
         val approxTotal = data.videos.sumOf { it.fileSize.coerceAtLeast(0) }
         var doneBytes = 0L
+        var doneItems = 0
+        onProgress?.invoke(
+            BackupProgress(
+                "export", 0, approxTotal, "انتظر لحظات…",
+                completedItems = 0, totalItems = data.videos.size
+            )
+        )
 
         ZipOutputStream(BufferedOutputStream(target)).use { zip ->
             // Media is already compressed; storing avoids burning CPU/battery.
@@ -291,16 +301,27 @@ class BackupManager @Inject constructor(
                         val ext = BackupArchive.extensionOf(video.localPath, "mp4")
                         val path = "media/${video.id}.$ext"
                         zip.putNextEntry(entry(path, createdAt))
-                        val (size, hash) = input.use { BackupArchive.copyWithHash(it, zip) }
+                        val baseBytes = doneBytes
+                        val (size, hash) = input.use {
+                            BackupArchive.copyWithHash(it, zip) { copied ->
+                                // Counter moves inside one huge file too,
+                                // not only between files.
+                                onProgress?.invoke(
+                                    BackupProgress(
+                                        "export", baseBytes + copied,
+                                        approxTotal, video.title,
+                                        completedItems = doneItems,
+                                        totalItems = data.videos.size
+                                    )
+                                )
+                            }
+                        }
                         zip.closeEntry()
                         entries += BackupEntryRecord(
                             path, "media", video.id, size, hash, video.localPath
                         )
                         totalMedia += size
                         doneBytes += size
-                        onProgress?.invoke(
-                            BackupProgress("export", doneBytes, approxTotal, video.title)
-                        )
                     }
                 }
                 val coverPath = video.thumbnailPath
@@ -322,6 +343,13 @@ class BackupManager @Inject constructor(
                         totalCover += size
                     }
                 }
+                doneItems++
+                onProgress?.invoke(
+                    BackupProgress(
+                        "export", doneBytes, approxTotal, video.title,
+                        completedItems = doneItems, totalItems = data.videos.size
+                    )
+                )
             }
 
             // data.json also carries the app preferences / language / version
@@ -334,13 +362,17 @@ class BackupManager @Inject constructor(
                 "appVersion", com.myvideolibrary.app.BuildConfig.VERSION_NAME
             )
             dataJson.addProperty("kind", kind)
-            val dataBytes = gson.toJson(dataJson).toByteArray(Charsets.UTF_8)
             zip.putNextEntry(entry(BackupArchive.DATA_ENTRY, createdAt))
-            zip.write(dataBytes)
+            val counting = BackupArchive.CountingHashOutputStream(zip)
+            val dataWriter = java.io.BufferedWriter(
+                java.io.OutputStreamWriter(counting, Charsets.UTF_8)
+            )
+            gson.toJson(dataJson, dataWriter)
+            dataWriter.flush() // never close: that would close the ZIP
             zip.closeEntry()
             entries += BackupEntryRecord(
                 BackupArchive.DATA_ENTRY, "data", null,
-                dataBytes.size.toLong(), BackupArchive.sha256(dataBytes), null
+                counting.size, counting.sha256, null
             )
 
             val manifest = BackupManifest(
@@ -369,7 +401,11 @@ class BackupManager @Inject constructor(
                 warnings = warnings
             )
             zip.putNextEntry(entry(BackupArchive.MANIFEST_ENTRY, createdAt))
-            zip.write(gson.toJson(manifest).toByteArray(Charsets.UTF_8))
+            val manifestWriter = java.io.BufferedWriter(
+                java.io.OutputStreamWriter(zip, Charsets.UTF_8)
+            )
+            gson.toJson(manifest, manifestWriter)
+            manifestWriter.flush() // never close: that would close the ZIP
             zip.closeEntry()
             zip.finish()
             return manifest
@@ -449,16 +485,25 @@ class BackupManager @Inject constructor(
                 Prepared(inspectLegacy(file, password), null, emptyList())
             BackupArchive.isPlainFormat(magic) ->
                 Prepared(
-                    inspectOriginalJson(
-                        file.readBytes()
-                            .copyOfRange(BackupArchive.PLAIN_MAGIC.size, file.length().toInt())
-                    ),
+                    FileInputStream(file).use { input ->
+                        input.skip(BackupArchive.PLAIN_MAGIC.size.toLong())
+                        inspectOriginalJson(
+                            java.io.BufferedReader(
+                                java.io.InputStreamReader(input, Charsets.UTF_8)
+                            )
+                        )
+                    },
                     null,
                     emptyList()
                 )
             magic.firstOrNull { !it.toInt().toChar().isWhitespace() } ==
                 '{'.code.toByte() ->
-                Prepared(inspectOriginalJson(file.readBytes()), null, emptyList())
+                Prepared(
+                    file.bufferedReader(Charsets.UTF_8).use {
+                        inspectOriginalJson(it)
+                    },
+                    null, emptyList()
+                )
             BackupArchive.isEncryptedFormat2(magic) -> {
                 val plain = File(
                     storageManager.backupsDir,
@@ -489,22 +534,31 @@ class BackupManager @Inject constructor(
      * password opens still asks for it via [BackupPasswordRequiredException].
      */
     private fun inspectLegacy(file: File, password: String?): BackupInspection {
-        val bytes = file.readBytes()
-        val json = try {
-            BackupArchive.decryptLegacy(bytes, password)
-        } catch (e: BackupPasswordRequiredException) {
-            // A password an older version remembered for automatic backups.
-            val stored = legacyAutoBackupPassword()
-            if (stored.isNullOrEmpty() || stored == password) throw e
-            BackupArchive.decryptLegacy(bytes, stored)
+        val plain = File(
+            storageManager.backupsDir,
+            ".legacy-" + UUID.randomUUID() + ".json"
+        )
+        try {
+            try {
+                BackupArchive.decryptLegacyToFile(file, password, plain)
+            } catch (e: BackupPasswordRequiredException) {
+                // A password an older version remembered for automatic backups.
+                val stored = legacyAutoBackupPassword()
+                if (stored.isNullOrEmpty() || stored == password) throw e
+                BackupArchive.decryptLegacyToFile(file, stored, plain)
+            }
+            return plain.bufferedReader(Charsets.UTF_8).use {
+                inspectOriginalJson(it)
+            }
+        } finally {
+            plain.delete()
         }
-        return inspectOriginalJson(json)
     }
 
-    /** Plain/bare-JSON original-app payload. */
-    private fun inspectOriginalJson(json: ByteArray): BackupInspection {
+    /** Plain/bare-JSON original-app payload, parsed streaming from [reader]. */
+    private fun inspectOriginalJson(reader: java.io.Reader): BackupInspection {
         val legacy = try {
-            parseOriginalBackupData(gson, String(json, Charsets.UTF_8))
+            BackupFormat.fromJson(gson, reader)
         } catch (e: Exception) {
             throw BackupException("Corrupt legacy backup", e)
         }
@@ -526,9 +580,8 @@ class BackupManager @Inject constructor(
         val legacy = try {
             parseOriginalBackupData(
                 gson,
-                zip.getInputStream(metadataEntry).use {
-                    it.readBytes().toString(Charsets.UTF_8)
-                }
+                zip.getInputStream(metadataEntry).bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
             )
         } catch (e: BackupException) {
             throw e
@@ -552,8 +605,15 @@ class BackupManager @Inject constructor(
         for (record in entries) {
             val zipEntry = zip.getEntry(record.path)
                 ?: throw BackupException("Corrupt backup: missing ${record.path}")
+            val baseBytes = doneBytes
             val (size, hash) = zip.getInputStream(zipEntry).use { input ->
-                BackupArchive.copyWithHash(input, NullOutputStream)
+                BackupArchive.copyWithHash(input, NullOutputStream) { copied ->
+                    onProgress?.invoke(
+                        BackupProgress(
+                            "inspect", baseBytes + copied, totalBytes, record.path
+                        )
+                    )
+                }
             }
             if (size != record.sizeBytes || hash != record.sha256) {
                 throw BackupException(
@@ -650,9 +710,8 @@ class BackupManager @Inject constructor(
                 }
                 throw BackupException("Not a backup: missing internal header")
             }
-            val headerText = zip.getInputStream(headerEntry).use {
-                it.readBytes().toString(Charsets.UTF_8)
-            }
+            val headerText = zip.getInputStream(headerEntry)
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
             if (!BackupArchive.isValidHeader(headerText)) {
                 throw BackupException("Not a backup: internal tag mismatch")
             }
@@ -660,9 +719,8 @@ class BackupManager @Inject constructor(
                 ?: throw BackupException("Corrupt backup: missing manifest.json")
             val manifest = try {
                 gson.fromJson(
-                    zip.getInputStream(manifestEntry).use {
-                        it.readBytes().toString(Charsets.UTF_8)
-                    },
+                    zip.getInputStream(manifestEntry)
+                        .bufferedReader(Charsets.UTF_8).use { it.readText() },
                     BackupManifest::class.java
                 )
             } catch (e: Exception) {
@@ -714,11 +772,8 @@ class BackupManager @Inject constructor(
             val dataEntry = zip.getEntry(BackupArchive.DATA_ENTRY)
                 ?: throw BackupException("Corrupt backup: missing data.json")
             val (data, extras) = try {
-                parseBackupDataV2(
-                    zip.getInputStream(dataEntry).use {
-                        it.readBytes().toString(Charsets.UTF_8)
-                    }
-                )
+                zip.getInputStream(dataEntry).bufferedReader(Charsets.UTF_8)
+                    .use { parseBackupDataV2(it) }
             } catch (e: BackupException) {
                 throw e
             } catch (e: Exception) {
@@ -791,7 +846,7 @@ class BackupManager @Inject constructor(
             ?: throw BackupException("Cannot read backup file")
         try {
             input.use { stream ->
-                FileOutputStream(tmp).use { out -> stream.copyTo(out) }
+                FileOutputStream(tmp).use { out -> stream.copyTo(out, 128 * 1024) }
             }
         } catch (e: Exception) {
             tmp.delete()
@@ -1300,7 +1355,7 @@ class BackupManager @Inject constructor(
         val dest = File(storageManager.videosDir, "restored_" + name)
         fun copyFrom(input: InputStream): File? = runCatching {
             val tmp = File(dest.parentFile, dest.name + ".tmp-" + UUID.randomUUID())
-            input.use { ins -> FileOutputStream(tmp).use { ins.copyTo(it) } }
+            input.use { ins -> FileOutputStream(tmp).use { ins.copyTo(it, 128 * 1024) } }
             if (video.fileSize > 0 && tmp.length() != video.fileSize) {
                 tmp.delete(); return null
             }
@@ -1590,7 +1645,22 @@ class BackupManager @Inject constructor(
             if (isLibraryEmpty()) return@withContext null
             runCatching {
                 val f = File(storageManager.backupsDir, BackupNaming.name(kind, System.currentTimeMillis()))
-                f.writeBytes(exportBytes(kind))
+                // Streamed file-to-file: JSON to a temp file via a writer,
+                // then chunked cipher updates — no whole-payload arrays.
+                val plain = File(storageManager.backupsDir, ".safety-" + UUID.randomUUID() + ".json")
+                val tmp = File(storageManager.backupsDir, f.name + ".tmp-" + UUID.randomUUID())
+                try {
+                    plain.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        gson.toJson(snapshotData(kind), writer)
+                    }
+                    FileOutputStream(tmp).use { out ->
+                        BackupArchive.encryptLegacyFile(plain, out, DEFAULT_PASSWORD)
+                    }
+                    BackupArchive.fsync(tmp)
+                    BackupArchive.atomicReplace(tmp, f)
+                } finally {
+                    plain.delete(); tmp.delete()
+                }
                 rotateLocal(kind, if (kind == BackupNaming.Kind.UPDATE) KEEP_UPDATE else KEEP_SAFETY)
                 f
             }.getOrNull()
@@ -1673,36 +1743,61 @@ class BackupManager @Inject constructor(
      * - bare JSON.
      */
     private fun read(uri: Uri, password: String?): BackupData {
-        context.contentResolver.openInputStream(uri)?.use { raw ->
-            val input = java.io.BufferedInputStream(raw)
-            input.mark(8)
-            val first = input.read(); val second = input.read()
-            input.reset()
-            if (first == 'P'.code && second == 'K'.code) {
-                java.util.zip.ZipInputStream(input).use { zip ->
-                    var entry = zip.nextEntry
-                    while (entry != null && entry.name != BackupArchive.ORIGINAL_METADATA_ENTRY) entry = zip.nextEntry
-                    entry ?: throw IllegalArgumentException("Backup archive has no ${BackupArchive.ORIGINAL_METADATA_ENTRY}")
-                    return BackupFormat.fromJson(gson, String(zip.readBytes(), Charsets.UTF_8))
+        // Materialise streaming to a temp file first, so no format ever
+        // loads the whole backup into memory.
+        val tmp = materialize(uri)
+        try {
+            val magic = BackupArchive.sniffMagic(tmp)
+            return when {
+                magic.size >= 2 && magic[0] == 'P'.code.toByte() &&
+                    magic[1] == 'K'.code.toByte() -> ZipFile(tmp).use { zip ->
+                    val entry = zip.getEntry(BackupArchive.ORIGINAL_METADATA_ENTRY)
+                        ?: throw IllegalArgumentException(
+                            "Backup archive has no ${BackupArchive.ORIGINAL_METADATA_ENTRY}"
+                        )
+                    zip.getInputStream(entry).bufferedReader(Charsets.UTF_8)
+                        .use { BackupFormat.fromJson(gson, it) }
                 }
-            }
-            val bytes = input.readBytes()
-            val json: ByteArray = when {
-                bytes.startsWith(BackupArchive.PLAIN_MAGIC) -> bytes.copyOfRange(BackupArchive.PLAIN_MAGIC.size, bytes.size)
-                bytes.startsWith(BackupArchive.LEGACY_MAGIC) -> {
+                BackupArchive.isPlainFormat(magic) ->
+                    FileInputStream(tmp).use { input ->
+                        input.skip(BackupArchive.PLAIN_MAGIC.size.toLong())
+                        BackupFormat.fromJson(
+                            gson,
+                            java.io.BufferedReader(
+                                java.io.InputStreamReader(input, Charsets.UTF_8)
+                            )
+                        )
+                    }
+                BackupArchive.isLegacyFormat1(magic) -> {
+                    val plain = File(
+                        storageManager.backupsDir,
+                        ".legacy-" + UUID.randomUUID() + ".json"
+                    )
                     try {
-                        BackupArchive.decryptLegacy(bytes, password)
-                    } catch (e: BackupPasswordRequiredException) {
-                        val stored = legacyAutoBackupPassword()
-                        if (stored.isNullOrEmpty() || stored == password) throw e
-                        BackupArchive.decryptLegacy(bytes, stored)
+                        try {
+                            BackupArchive.decryptLegacyToFile(tmp, password, plain)
+                        } catch (e: BackupPasswordRequiredException) {
+                            val stored = legacyAutoBackupPassword()
+                            if (stored.isNullOrEmpty() || stored == password) throw e
+                            BackupArchive.decryptLegacyToFile(tmp, stored, plain)
+                        }
+                        plain.bufferedReader(Charsets.UTF_8).use {
+                            BackupFormat.fromJson(gson, it)
+                        }
+                    } finally {
+                        plain.delete()
                     }
                 }
-                bytes.firstOrNull { !it.toInt().toChar().isWhitespace() } == '{'.code.toByte() -> bytes
+                magic.firstOrNull { !it.toInt().toChar().isWhitespace() } ==
+                    '{'.code.toByte() ->
+                    tmp.bufferedReader(Charsets.UTF_8).use {
+                        BackupFormat.fromJson(gson, it)
+                    }
                 else -> throw IllegalArgumentException("Unsupported backup format")
             }
-            return BackupFormat.fromJson(gson, String(json, Charsets.UTF_8))
-        } ?: throw IllegalArgumentException("Cannot read backup file")
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** The password an older version stored for its encrypted automatic backups, if any. */
@@ -1729,7 +1824,10 @@ class BackupManager @Inject constructor(
      * covers — as a ZIP into [output] (a file the user picked, so size isn't limited
      * by app storage). Restoring it on a new phone brings the clips back too.
      */
-    suspend fun writeFullArchive(output: java.io.OutputStream): ArchiveSummary = withContext(Dispatchers.IO) {
+    suspend fun writeFullArchive(
+        output: java.io.OutputStream,
+        onProgress: BackupProgressCallback? = null
+    ): ArchiveSummary = withContext(Dispatchers.IO) {
         val base = snapshotData(BackupNaming.Kind.MANUAL)
         val refs = LinkedHashMap<String, MediaRef>()
         val sourceByHash = LinkedHashMap<String, String>()
@@ -1747,14 +1845,50 @@ class BackupManager @Inject constructor(
             add("thumbnail:${v.id}", v.thumbnailPath, "thumbnail", countMissing = false)
         }
         val data = base.copy(mediaFiles = refs)
+        val totalBytes = refs.values.distinctBy { it.sha256 }.sumOf { it.size }
+        var doneBytes = 0L
+        var doneItems = 0
+        onProgress?.invoke(
+            BackupProgress(
+                "export", 0, totalBytes, "انتظر لحظات…",
+                completedItems = 0, totalItems = sourceByHash.size
+            )
+        )
         java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(output)).use { zip ->
+            zip.setLevel(Deflater.NO_COMPRESSION)
             zip.putNextEntry(java.util.zip.ZipEntry(BackupArchive.ORIGINAL_METADATA_ENTRY))
-            zip.write(BackupFormat.toJson(gson, data).toByteArray(Charsets.UTF_8))
+            val writer = java.io.BufferedWriter(
+                java.io.OutputStreamWriter(zip, Charsets.UTF_8)
+            )
+            gson.toJson(data, writer)
+            writer.flush()
             zip.closeEntry()
             for ((sha, path) in sourceByHash) {
                 zip.putNextEntry(java.util.zip.ZipEntry("media/$sha"))
-                openSource(path).use { it.copyTo(zip, 256 * 1024) }
+                val baseBytes = doneBytes
+                openSource(path).use { input ->
+                    val (size, _) = BackupArchive.copyWithHash(input, zip) { copied ->
+                        onProgress?.invoke(
+                            BackupProgress(
+                                "export", baseBytes + copied, totalBytes,
+                                path.substringAfterLast('/'),
+                                completedItems = doneItems,
+                                totalItems = sourceByHash.size
+                            )
+                        )
+                    }
+                    doneBytes += size
+                }
                 zip.closeEntry()
+                doneItems++
+                onProgress?.invoke(
+                    BackupProgress(
+                        "export", doneBytes, totalBytes,
+                        path.substringAfterLast('/'),
+                        completedItems = doneItems,
+                        totalItems = sourceByHash.size
+                    )
+                )
             }
         }
         ArchiveSummary(
@@ -2183,8 +2317,8 @@ class BackupManager @Inject constructor(
      * non-null fields null. Also returns the preferences/language extras
      * as a [BackupData] carrier (null when the archive has none).
      */
-    private fun parseBackupDataV2(json: String): Pair<BackupDataV2, BackupData?> {
-        val root = JsonParser.parseString(json).asJsonObject
+    private fun parseBackupDataV2(reader: java.io.Reader): Pair<BackupDataV2, BackupData?> {
+        val root = JsonParser.parseReader(reader).asJsonObject
         fun overlay(template: JsonObject, obj: JsonObject): JsonObject {
             val out = template.deepCopy()
             for ((k, v) in obj.entrySet()) {

@@ -11,8 +11,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.spec.KeySpec
 import javax.crypto.Cipher
-import javax.crypto.CipherInputStream
-import javax.crypto.CipherOutputStream
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
@@ -27,7 +25,12 @@ import javax.crypto.spec.SecretKeySpec
  * comment is [TAG]; the manifest repeats the tag. A backup is therefore
  * recognised by its contents, never by its file name.
  *
- * Encrypted format 2 layout: [ENCRYPTED_MAGIC] | salt | iv | AES-GCM(ZIP).
+ * Encrypted archives written now use chunked AES-256-GCM frames
+ * ([CHUNKED_MAGIC] | salt | baseIv | length-prefixed 1 MiB frames), so a
+ * 1.6 GB library is encrypted/decrypted file-by-file in bounded memory.
+ * The older whole-archive layout ([ENCRYPTED_MAGIC] | salt | iv |
+ * AES-GCM(ZIP)) stays readable; a single GCM stream over a whole library
+ * is exactly what buffered hundreds of MB and OOM-crashed auto-backup.
  * Legacy format 1 (`MVLBAK01`, encrypted JSON) stays readable in
  * [BackupManager]; it is never written any more except by the deprecated
  * `exportBytes` compatibility shim.
@@ -41,6 +44,9 @@ internal object BackupArchive {
     const val DATA_ENTRY = "data.json"
 
     val ENCRYPTED_MAGIC = "MVLBAK2E".toByteArray(Charsets.US_ASCII)
+
+    /** Chunked-frame encrypted archive (bounded-memory streaming). */
+    val CHUNKED_MAGIC = "MVLBAK3E".toByteArray(Charsets.US_ASCII)
     val LEGACY_MAGIC = "MVLBAK01".toByteArray(Charsets.US_ASCII)
 
     /** Plain (password-free) JSON payload written by build 1.0.249. */
@@ -64,6 +70,9 @@ internal object BackupArchive {
     private const val KEY_BITS = 256
     private const val PBKDF2_ITERS = 120_000
     private const val BUFFER = 128 * 1024
+
+    /** Plaintext bytes per independently-authenticated encryption frame. */
+    const val CHUNK_BYTES = 1024 * 1024
 
     /** Text of the header entry: the internal tag plus identifying fields. */
     fun headerText(backupId: String, createdAt: Long, kind: String): String =
@@ -93,7 +102,10 @@ internal object BackupArchive {
         }
 
     fun isEncryptedFormat2(magic: ByteArray): Boolean =
-        magic.contentEquals(ENCRYPTED_MAGIC)
+        magic.contentEquals(ENCRYPTED_MAGIC) || magic.contentEquals(CHUNKED_MAGIC)
+
+    fun isChunkedFormat(magic: ByteArray): Boolean =
+        magic.contentEquals(CHUNKED_MAGIC)
 
     fun isLegacyFormat1(magic: ByteArray): Boolean =
         magic.contentEquals(LEGACY_MAGIC)
@@ -103,59 +115,144 @@ internal object BackupArchive {
 
     /**
      * Wraps [out] so everything written to the returned stream lands in [out]
-     * as an encrypted format-2 archive. Closing the returned stream finishes
-     * the GCM tag and closes [out].
+     * as a chunked encrypted archive. At most one [CHUNK_BYTES] frame is
+     * held in memory, however large the library. Closing finishes the last
+     * frame (plus an authenticated empty final frame, so truncation is
+     * detectable) and closes [out].
      */
     fun encryptingStream(out: OutputStream, password: String): OutputStream {
         val salt = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }
-        val iv = ByteArray(IV_LEN).also { SecureRandom().nextBytes(it) }
-        out.write(ENCRYPTED_MAGIC)
+        val baseIv = ByteArray(IV_LEN).also { SecureRandom().nextBytes(it) }
+        out.write(CHUNKED_MAGIC)
         out.write(salt)
-        out.write(iv)
+        out.write(baseIv)
         out.flush()
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(TAG_BITS, iv))
-        return CipherOutputStream(out, cipher)
+        return ChunkedEncryptingStream(out, deriveKey(password, salt), baseIv)
+    }
+
+    private fun frameIv(baseIv: ByteArray, counter: Long): ByteArray {
+        val iv = baseIv.copyOf()
+        for (i in 0 until 8) {
+            iv[IV_LEN - 1 - i] =
+                (iv[IV_LEN - 1 - i].toInt() xor (counter ushr (8 * i)).toInt()).toByte()
+        }
+        return iv
+    }
+
+    private fun frameAad(counter: Long, final: Boolean): ByteArray {
+        val aad = ByteArray(CHUNKED_MAGIC.size + 9)
+        CHUNKED_MAGIC.copyInto(aad)
+        for (i in 0 until 8) {
+            aad[CHUNKED_MAGIC.size + i] = (counter ushr (56 - 8 * i)).toByte()
+        }
+        aad[aad.size - 1] = if (final) 1 else 0
+        return aad
+    }
+
+    private class ChunkedEncryptingStream(
+        private val out: OutputStream,
+        private val key: SecretKeySpec,
+        private val baseIv: ByteArray
+    ) : OutputStream() {
+        private val buffer = ByteArray(CHUNK_BYTES)
+        private var filled = 0
+        private var counter = 0L
+        private var closed = false
+
+        override fun write(b: Int) {
+            buffer[filled++] = b.toByte()
+            if (filled == buffer.size) flushFrame(final = false)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            var pos = off
+            var remaining = len
+            while (remaining > 0) {
+                val take = minOf(remaining, buffer.size - filled)
+                b.copyInto(buffer, filled, pos, pos + take)
+                filled += take; pos += take; remaining -= take
+                if (filled == buffer.size) flushFrame(final = false)
+            }
+        }
+
+        private fun flushFrame(final: Boolean) {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(
+                Cipher.ENCRYPT_MODE, key,
+                GCMParameterSpec(TAG_BITS, frameIv(baseIv, counter))
+            )
+            cipher.updateAAD(frameAad(counter, final))
+            val sealed = cipher.doFinal(buffer, 0, filled)
+            out.write(
+                byteArrayOf(
+                    (sealed.size ushr 24).toByte(), (sealed.size ushr 16).toByte(),
+                    (sealed.size ushr 8).toByte(), sealed.size.toByte()
+                )
+            )
+            out.write(sealed)
+            filled = 0
+            counter++
+        }
+
+        override fun flush() = out.flush()
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            try {
+                if (filled > 0) flushFrame(final = false)
+                flushFrame(final = true)
+                out.flush()
+            } finally {
+                out.close()
+            }
+        }
     }
 
     /**
-     * Decrypts an encrypted format-2 [file] into [dest] (streaming). Throws
-     * [BackupPasswordRequiredException] on a wrong password — GCM tag
-     * verification happens when the stream is read to the end, which this
-     * always does.
+     * Decrypts an encrypted archive [file] into [dest], streaming frame by
+     * frame (chunked format) or in small cipher updates (legacy whole
+     * archive). Throws [BackupPasswordRequiredException] on a wrong
+     * password or a corrupt/truncated file.
      */
     fun decryptToFile(file: File, password: String?, dest: File) {
         if (password.isNullOrEmpty()) throw BackupPasswordRequiredException()
         try {
             FileInputStream(file).use { input ->
                 val header = ByteArray(ENCRYPTED_MAGIC.size + SALT_LEN + IV_LEN)
-                var read = 0
-                while (read < header.size) {
-                    val n = input.read(header, read, header.size - read)
-                    if (n < 0) throw BackupException("Corrupt backup: truncated header")
-                    read += n
-                }
-                require(header.copyOfRange(0, ENCRYPTED_MAGIC.size).contentEquals(ENCRYPTED_MAGIC)) {
-                    "Not an encrypted backup"
-                }
-                val salt = header.copyOfRange(ENCRYPTED_MAGIC.size, ENCRYPTED_MAGIC.size + SALT_LEN)
+                readFully(input, header)
+                val magic = header.copyOfRange(0, ENCRYPTED_MAGIC.size)
+                val salt = header.copyOfRange(
+                    ENCRYPTED_MAGIC.size, ENCRYPTED_MAGIC.size + SALT_LEN
+                )
                 val iv = header.copyOfRange(
                     ENCRYPTED_MAGIC.size + SALT_LEN,
                     ENCRYPTED_MAGIC.size + SALT_LEN + IV_LEN
                 )
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    deriveKey(password, salt),
-                    GCMParameterSpec(TAG_BITS, iv)
-                )
-                CipherInputStream(input, cipher).use { plain ->
-                    FileOutputStream(dest).use { output -> plain.copyTo(output, BUFFER) }
+                val key = deriveKey(password, salt)
+                FileOutputStream(dest).use { output ->
+                    when {
+                        isChunkedFormat(magic) ->
+                            decryptChunked(input, key, iv, output)
+                        isEncryptedFormat2(magic) -> {
+                            val cipher = Cipher.getInstance(TRANSFORMATION)
+                            cipher.init(
+                                Cipher.DECRYPT_MODE, key,
+                                GCMParameterSpec(TAG_BITS, iv)
+                            )
+                            val buf = ByteArray(BUFFER)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                if (n > 0) cipher.update(buf, 0, n)
+                                    ?.let { output.write(it) }
+                            }
+                            output.write(cipher.doFinal())
+                        }
+                        else -> throw BackupException("Not an encrypted backup")
+                    }
                 }
             }
-            // Some CipherInputStream providers swallow the GCM tag failure
-            // and yield garbage instead of throwing; a real plaintext is a
-            // ZIP, so anything else means wrong password or corruption.
             val plainMagic = sniffMagic(dest)
             if (plainMagic.size < 4 ||
                 plainMagic[0] != 'P'.code.toByte() ||
@@ -174,6 +271,66 @@ internal object BackupArchive {
             throw BackupPasswordRequiredException(
                 "Cannot decrypt backup (wrong password or corrupt file)"
             )
+        }
+    }
+
+    private fun decryptChunked(
+        input: InputStream,
+        key: SecretKeySpec,
+        baseIv: ByteArray,
+        output: OutputStream
+    ) {
+        var counter = 0L
+        while (true) {
+            val lenBytes = ByteArray(4)
+            readFully(input, lenBytes)
+            val sealedLen = ((lenBytes[0].toInt() and 0xFF) shl 24) or
+                ((lenBytes[1].toInt() and 0xFF) shl 16) or
+                ((lenBytes[2].toInt() and 0xFF) shl 8) or
+                (lenBytes[3].toInt() and 0xFF)
+            require(sealedLen in (TAG_BITS / 8)..(CHUNK_BYTES + TAG_BITS / 8)) {
+                "Corrupt backup: bad frame size"
+            }
+            val sealed = ByteArray(sealedLen)
+            readFully(input, sealed)
+            // The final frame is empty plaintext; try final first only when
+            // the frame can be empty, otherwise it is a data frame.
+            val plain = try {
+                decryptFrame(key, baseIv, counter, sealed, final = false)
+            } catch (e: Exception) {
+                decryptFrame(key, baseIv, counter, sealed, final = true)
+                    .also {
+                        require(it.isEmpty()) { "Corrupt backup: bad final frame" }
+                        return
+                    }
+            }
+            output.write(plain)
+            counter++
+        }
+    }
+
+    private fun decryptFrame(
+        key: SecretKeySpec,
+        baseIv: ByteArray,
+        counter: Long,
+        sealed: ByteArray,
+        final: Boolean
+    ): ByteArray {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(
+            Cipher.DECRYPT_MODE, key,
+            GCMParameterSpec(TAG_BITS, frameIv(baseIv, counter))
+        )
+        cipher.updateAAD(frameAad(counter, final))
+        return cipher.doFinal(sealed)
+    }
+
+    private fun readFully(input: InputStream, buf: ByteArray) {
+        var read = 0
+        while (read < buf.size) {
+            val n = input.read(buf, read, buf.size - read)
+            if (n < 0) throw BackupException("Corrupt backup: truncated file")
+            read += n
         }
     }
 
@@ -215,6 +372,88 @@ internal object BackupArchive {
         )
     }
 
+    /**
+     * Streaming legacy format-1 decryption into [dest]: the payload is
+     * metadata JSON, but it is still never loaded whole — cipher updates
+     * run in [BUFFER] slices file-to-file. Candidates: built-in passphrase,
+     * then [password]. Throws [BackupPasswordRequiredException] if none
+     * opens the file.
+     */
+    fun decryptLegacyToFile(file: File, password: String?, dest: File) {
+        val candidates = listOfNotNull(
+            BUILTIN_PASSPHRASE,
+            password?.takeIf { it.isNotEmpty() }
+        ).distinct()
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            try {
+                FileInputStream(file).use { input ->
+                    val header = ByteArray(LEGACY_MAGIC.size + SALT_LEN + IV_LEN)
+                    readFully(input, header)
+                    require(
+                        header.copyOfRange(0, LEGACY_MAGIC.size)
+                            .contentEquals(LEGACY_MAGIC)
+                    ) { "Not a valid backup" }
+                    val salt = header.copyOfRange(
+                        LEGACY_MAGIC.size, LEGACY_MAGIC.size + SALT_LEN
+                    )
+                    val iv = header.copyOfRange(
+                        LEGACY_MAGIC.size + SALT_LEN,
+                        LEGACY_MAGIC.size + SALT_LEN + IV_LEN
+                    )
+                    val cipher = Cipher.getInstance(TRANSFORMATION)
+                    cipher.init(
+                        Cipher.DECRYPT_MODE,
+                        deriveKey(candidate, salt),
+                        GCMParameterSpec(TAG_BITS, iv)
+                    )
+                    FileOutputStream(dest).use { output ->
+                        val buf = ByteArray(BUFFER)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n > 0) cipher.update(buf, 0, n)
+                                ?.let { output.write(it) }
+                        }
+                        output.write(cipher.doFinal())
+                    }
+                }
+                return
+            } catch (e: Exception) {
+                lastError = e
+                dest.delete()
+            }
+        }
+        throw BackupPasswordRequiredException(
+            "Cannot decrypt backup (wrong password or corrupt file)"
+        ).apply { initCause(lastError) }
+    }
+
+    /**
+     * Streaming legacy format-1 encryption of a plain file into [out]
+     * (metadata JSON only), in [BUFFER] slices — no whole-payload arrays.
+     */
+    fun encryptLegacyFile(plain: File, out: OutputStream, password: String) {
+        val salt = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(IV_LEN).also { SecureRandom().nextBytes(it) }
+        out.write(LEGACY_MAGIC); out.write(salt); out.write(iv)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(
+            Cipher.ENCRYPT_MODE, deriveKey(password, salt),
+            GCMParameterSpec(TAG_BITS, iv)
+        )
+        FileInputStream(plain).use { input ->
+            val buf = ByteArray(BUFFER)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (n > 0) cipher.update(buf, 0, n)?.let { out.write(it) }
+            }
+        }
+        out.write(cipher.doFinal())
+        out.flush()
+    }
+
     /** Legacy format-1 encryption, only for the `exportBytes` shim. */
     fun encryptLegacy(plain: ByteArray, password: String): ByteArray {
         val salt = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }
@@ -231,7 +470,11 @@ internal object BackupArchive {
     }
 
     /** Streams [input] to [output], returning (bytes, sha256 hex). */
-    fun copyWithHash(input: InputStream, output: OutputStream): Pair<Long, String> {
+    fun copyWithHash(
+        input: InputStream,
+        output: OutputStream,
+        onBytes: ((Long) -> Unit)? = null
+    ): Pair<Long, String> {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(BUFFER)
         var total = 0L
@@ -242,8 +485,24 @@ internal object BackupArchive {
             digest.update(buffer, 0, n)
             output.write(buffer, 0, n)
             total += n
+            onBytes?.invoke(total)
         }
         return total to digest.digest().toHex()
+    }
+
+    /** Counts and hashes everything written through it, streaming. */
+    class CountingHashOutputStream(private val out: OutputStream) : OutputStream() {
+        private val digest = MessageDigest.getInstance("SHA-256")
+        var size: Long = 0
+            private set
+        val sha256: String get() = digest.digest().toHex()
+        override fun write(b: Int) {
+            out.write(b); digest.update(b.toByte()); size++
+        }
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len); digest.update(b, off, len); size += len
+        }
+        override fun flush() = out.flush()
     }
 
     /** SHA-256 hex of a file, streamed. */

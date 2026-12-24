@@ -107,8 +107,14 @@ object BackupFormat {
      * leaves such fields null even when Kotlin declares them non-null — e.g. a
      * v1 backup has no `mediaType`, and inserting that null crashed the restore.
      */
-    fun fromJson(gson: Gson, json: String): BackupData {
-        val root = JsonParser.parseString(json).asJsonObject
+    fun fromJson(gson: Gson, json: String): BackupData =
+        fromRoot(gson, JsonParser.parseString(json).asJsonObject)
+
+    /** Streaming parse: the payload is read from [reader], never held as one string. */
+    fun fromJson(gson: Gson, reader: java.io.Reader): BackupData =
+        fromRoot(gson, JsonParser.parseReader(reader).asJsonObject)
+
+    private fun fromRoot(gson: Gson, root: JsonObject): BackupData {
         fun list(name: String, template: JsonObject): JsonArray {
             val out = JsonArray()
             root.get(name)?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { el ->

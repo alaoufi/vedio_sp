@@ -23,6 +23,9 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Singleton
 
@@ -95,6 +98,19 @@ class AutoBackupManager @Inject constructor(
     val lastParallelAt: Long
         get() = parallelBackupFile.takeIf { it.isFile }?.lastModified() ?: 0L
     val lastParallelResult: String? get() = prefs.getString(K_PARALLEL_RESULT, null)
+
+    /** Live counter for the external-folder backup (in-app + background). */
+    private val _backupProgress = MutableStateFlow<BackupProgress?>(null)
+    val backupProgress: StateFlow<BackupProgress?> = _backupProgress.asStateFlow()
+
+    /** Live counter for the single parallel backup rewrite. */
+    private val _parallelProgress = MutableStateFlow<BackupProgress?>(null)
+    val parallelProgress: StateFlow<BackupProgress?> =
+        _parallelProgress.asStateFlow()
+
+    @Volatile
+    private var backupRunning = false
+    val isBackupRunning: Boolean get() = backupRunning
 
     private val parallelScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val parallelMutex = Mutex()
@@ -178,16 +194,19 @@ class AutoBackupManager @Inject constructor(
                     continue
                 }
                 result = kotlin.runCatching {
-                    backupManager.exportParallel().file
+                    backupManager.exportParallel { progress ->
+                        _parallelProgress.value = progress
+                    }.file
                 }.onSuccess {
                     prefs.edit()
                         .putString(K_PARALLEL_RESULT, RESULT_OK)
                         .apply()
                 }.onFailure { e ->
                     prefs.edit()
-                        .putString(K_PARALLEL_RESULT, e.message ?: "failed")
+                        .putString(K_PARALLEL_RESULT, arabicBackupError(e))
                         .apply()
                 }
+                _parallelProgress.value = null
                 if (result.isFailure) break
             }
             result
@@ -280,7 +299,34 @@ class AutoBackupManager @Inject constructor(
      * rotating old ones. Encrypted with the stored password, or the
      * built-in passphrase when none is set (never plain, never a prompt).
      */
-    suspend fun backupNow(mirrorInline: Boolean = true): kotlin.Result<Unit> = kotlin.runCatching {
+    /**
+     * Starts [backupNow] in the manager's own scope so leaving the screen
+     * (background) never cancels it; progress is on [backupProgress].
+     * False when one is already running.
+     */
+    fun startBackupNow(): Boolean {
+        if (backupRunning) return false
+        backupRunning = true
+        _backupProgress.value = BackupProgress("export", 0, 0, "انتظر لحظات…")
+        appScope.launch {
+            try {
+                backupNow(mirrorInline = false)
+            } finally {
+                backupRunning = false
+            }
+        }
+        return true
+    }
+
+    suspend fun backupNow(
+        mirrorInline: Boolean = true,
+        onProgress: BackupProgressCallback? = null
+    ): kotlin.Result<Unit> = kotlin.runCatching {
+        val emit: BackupProgressCallback = { progress ->
+            _backupProgress.value = progress
+            onProgress?.invoke(progress)
+        }
+        emit(BackupProgress("export", 0, 0, "انتظر لحظات…"))
         val tree = folderUri ?: error("No backup folder chosen")
         val dir = DocumentFile.fromTreeUri(context, tree) ?: error("Backup folder unavailable")
         if (!dir.canWrite()) error("Backup folder is not writable")
@@ -298,7 +344,8 @@ class AutoBackupManager @Inject constructor(
                 // no prompt, exactly like the baseline automatic backup.
                 password()?.takeIf { it.isNotEmpty() }
                     ?: BackupManager.DEFAULT_PASSWORD,
-                kind = "auto"
+                kind = "auto",
+                onProgress = emit
             )
         } catch (e: Exception) {
             runCatching { file.delete() }
@@ -321,8 +368,11 @@ class AutoBackupManager @Inject constructor(
             .putLong(K_LAST, System.currentTimeMillis())
             .putString(K_RESULT, RESULT_OK)
             .apply()
+    }.onSuccess {
+        _backupProgress.value = null
     }.onFailure { e ->
-        prefs.edit().putString(K_RESULT, e.message ?: "failed").apply()
+        _backupProgress.value = null
+        prefs.edit().putString(K_RESULT, arabicBackupError(e)).apply()
     }
 
     /**
@@ -353,7 +403,7 @@ class AutoBackupManager @Inject constructor(
         if (!dir.canWrite()) return false
         val target = dir.findFile(file.name) ?: dir.createFile(MIME, file.name) ?: return false
         context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
-            file.inputStream().use { it.copyTo(out) }
+            file.inputStream().use { it.copyTo(out, 128 * 1024) }
         } ?: return false
         rotate(dir)
         true
@@ -389,13 +439,16 @@ class AutoBackupManager @Inject constructor(
      * Clips stay inside the app (fast); the copy is what survives an uninstall.
      * Never deletes anything. Returns the number of files copied.
      */
-    suspend fun mirrorMedia(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun mirrorMedia(
+        onProgress: BackupProgressCallback? = null
+    ): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val dir = mirrorDir(create = true) ?: return@withContext 0
         val have = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
         var copied = 0
         val clips = videoDao.getAllOnce()
         val inside = clips.filter { appRelative(it.localPath) != null && java.io.File(it.localPath).isFile }
         var safe = 0
+        var doneClips = 0
         for (v in clips) {
             for (path in listOf(v.localPath, v.thumbnailPath)) {
                 appRelative(path) ?: continue
@@ -410,7 +463,7 @@ class AutoBackupManager @Inject constructor(
                 val target = dir.createFile(MIME, src.name) ?: continue
                 val ok = runCatching {
                     context.contentResolver.openOutputStream(target.uri, "w")?.use { out ->
-                        src.inputStream().use { it.copyTo(out) }
+                        src.inputStream().use { it.copyTo(out, 128 * 1024) }
                     } != null
                 }.getOrDefault(false)
                 if (ok && target.length() == src.length()) {
@@ -418,6 +471,13 @@ class AutoBackupManager @Inject constructor(
                     if (path == v.localPath) safe++
                 } else runCatching { target.delete() }
             }
+            doneClips++
+            val progress = BackupProgress(
+                "mirror", 0, 0, v.title,
+                completedItems = doneClips, totalItems = clips.size
+            )
+            _backupProgress.value = progress
+            onProgress?.invoke(progress)
             prefs.edit().putInt(K_MEDIA_SAFE, safe).putInt(K_MEDIA_TOTAL, inside.size).apply()
         }
         prefs.edit().putInt(K_MEDIA_SAFE, safe).putInt(K_MEDIA_TOTAL, inside.size).apply()
@@ -441,7 +501,7 @@ class AutoBackupManager @Inject constructor(
             val tmp = java.io.File(dest.parentFile, dest.name + ".part")
             val ok = runCatching {
                 context.contentResolver.openInputStream(copy.uri)?.use { input ->
-                    tmp.outputStream().use { input.copyTo(it) }
+                    tmp.outputStream().use { input.copyTo(it, 128 * 1024) }
                 } != null
             }.getOrDefault(false)
             if (!ok || tmp.length() != copy.length() || !tmp.renameTo(dest)) { tmp.delete(); return null }
@@ -470,7 +530,12 @@ class AutoBackupManager @Inject constructor(
         if (mirroring) return
         mirroring = true
         appScope.launch {
-            try { runCatching { mirrorMedia() } } finally { mirroring = false }
+            try {
+                runCatching { mirrorMedia() }
+            } finally {
+                mirroring = false
+                if (!backupRunning) _backupProgress.value = null
+            }
         }
     }
 

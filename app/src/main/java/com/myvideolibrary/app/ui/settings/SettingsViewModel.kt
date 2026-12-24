@@ -37,6 +37,7 @@ data class SettingsUiState(
     val endOfClipAction: com.myvideolibrary.app.data.model.EndOfClipAction =
         com.myvideolibrary.app.data.model.EndOfClipAction.NEXT,
     val message: String? = null,
+    val backupProgress: com.myvideolibrary.app.data.backup.BackupProgress? = null,
     val exportedFile: java.io.File? = null
 )
 
@@ -162,9 +163,16 @@ class SettingsViewModel @Inject constructor(
     fun export() {
         viewModelScope.launch {
             try {
-                val file = backupManager.export()
+                _state.value = _state.value.copy(
+                    backupProgress = com.myvideolibrary.app.data.backup
+                        .BackupProgress("export", 0, 0, "انتظر لحظات…")
+                )
+                val file = backupManager.export { progress ->
+                    _state.value = _state.value.copy(backupProgress = progress)
+                }
                 val copied = withContext(Dispatchers.IO) { autoBackupManager.copyToFolder(file) }
                 _state.value = _state.value.copy(
+                    backupProgress = null,
                     message = context.getString(
                         if (copied) com.myvideolibrary.app.R.string.backup_saved_to_folder
                         else com.myvideolibrary.app.R.string.backup_exported,
@@ -173,7 +181,11 @@ class SettingsViewModel @Inject constructor(
                     exportedFile = if (copied) null else file
                 )
             } catch (e: Exception) {
-                postMessage(e.message ?: "Backup failed")
+                _state.value = _state.value.copy(backupProgress = null)
+                postMessage(
+                    "فشل النسخ الاحتياطي: " +
+                        com.myvideolibrary.app.data.backup.arabicBackupError(e)
+                )
             }
         }
     }
@@ -199,7 +211,10 @@ class SettingsViewModel @Inject constructor(
                 onPasswordRequired()
             } catch (e: Exception) {
                 onError()
-                postMessage(context.getString(com.myvideolibrary.app.R.string.backup_restore_failed))
+                postMessage(
+                    "تعثر فحص النسخة: " +
+                        com.myvideolibrary.app.data.backup.arabicBackupError(e)
+                )
             }
         }
     }

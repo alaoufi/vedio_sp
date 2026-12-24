@@ -113,8 +113,7 @@ class RestoreService : Service() {
                     alreadyPresent = reached?.alreadyPresent ?: 0,
                     running = false, failed = true,
                     finishedMessage = "تعثرت الاستعادة: " +
-                        (e.message?.takeIf { it.isNotBlank() }
-                            ?: e.javaClass.simpleName) +
+                        arabicBackupError(e) +
                         "\nوصلت إلى ${reached?.completed ?: 0} من " +
                         "${reached?.total ?: 0}، والمتبقي/المفقود $missing." +
                         "\nالحل: أعد الاستعادة من نفس النسخة، فالموجود لن يتكرر؛ " +

@@ -221,3 +221,53 @@ open class BackupException(message: String, cause: Throwable? = null) :
 class BackupPasswordRequiredException(
     message: String = "This backup is encrypted; a password is required"
 ) : BackupException(message)
+
+/**
+ * User-facing Arabic explanation for a backup/restore failure. Raw
+ * exception text (e.g. "Failed to allocate a 276196760 byte allocation…")
+ * is never shown: the user gets the cause in plain Arabic and the next
+ * step. Also maps already-stored raw messages from older builds.
+ */
+fun arabicBackupError(e: Throwable?): String {
+    if (e == null) return "سبب غير معروف. أعد المحاولة، وإن تكرر أخبرنا بما ظهر."
+    var cur: Throwable? = e
+    while (cur != null) {
+        when (cur) {
+            is OutOfMemoryError -> return "نفدت ذاكرة الجهاز أثناء النسخ لأن المكتبة كبيرة. " +
+                "أغلق التطبيقات الأخرى ثم أعد المحاولة؛ النسخ الجديد يعمل ملفًا ملفًا دون تحميل المكتبة في الذاكرة."
+            is BackupPasswordRequiredException ->
+                return "النسخة مشفرة وكلمة المرور غير صحيحة أو مفقودة. تأكد من كلمة المرور ثم أعد المحاولة."
+        }
+        val msg = (cur.message ?: "").lowercase()
+        when {
+            "failed to allocate" in msg || "outofmemory" in msg || "out of memory" in msg ->
+                return "نفدت ذاكرة الجهاز أثناء النسخ لأن المكتبة كبيرة. " +
+                    "أغلق التطبيقات الأخرى ثم أعد المحاولة؛ النسخ الجديد يعمل ملفًا ملفًا دون تحميل المكتبة في الذاكرة."
+            "no space" in msg || "enospc" in msg || "not enough space" in msg ->
+                return "مساحة التخزين غير كافية لإكمال النسخة. حرّر مساحة على الجهاز أو في مجلد النسخ ثم أعد المحاولة."
+            "permission" in msg || "eacces" in msg || "not writable" in msg ->
+                return "لا توجد صلاحية كتابة في مجلد النسخ. اختر مجلد النسخ من جديد ثم أعد المحاولة."
+            "no backup folder" in msg || "folder unavailable" in msg ->
+                return "مجلد النسخ الاحتياطي غير متاح. اختر المجلد من جديد ثم أعد المحاولة."
+            "library is empty" in msg ->
+                return "المكتبة فارغة، فلا توجد بيانات لنسخها."
+            "corrupt" in msg || "not a backup" in msg || "not a valid" in msg ||
+                "fingerprint mismatch" in msg || "truncated" in msg ||
+                "unsupported backup" in msg || "missing internal header" in msg ->
+                return "ملف النسخة تالف أو ليس نسخة احتياطية صالحة. جرّب نسخة أخرى، ولا تحذف النسخة الحالية."
+            "already running" in msg ->
+                return "توجد عملية نسخ أو استعادة شغالة أصلًا. انتظر اكتمالها ثم أعد المحاولة."
+            "cannot read backup" in msg || "missing or empty" in msg ->
+                return "تعذر قراءة ملف النسخة أو أنه فارغ. تأكد أن الملف موجود كاملًا ثم أعد المحاولة."
+            "cannot open backup destination" in msg || "could not create" in msg ->
+                return "تعذر إنشاء ملف النسخة في المكان المختار. اختر مكانًا آخر أو مجلد النسخ من جديد."
+        }
+        cur = cur.cause
+    }
+    return "حدث خطأ غير متوقع أثناء العملية. أعد المحاولة، وإن تكرر جرّب نسخة أخرى ولا تحذف أي بيانات."
+}
+
+/** Arabic explanation for a stored raw error message from an older build. */
+fun arabicBackupErrorText(raw: String?): String =
+    if (raw.isNullOrBlank()) arabicBackupError(null)
+    else arabicBackupError(RuntimeException(raw))
