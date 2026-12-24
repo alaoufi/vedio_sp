@@ -108,10 +108,30 @@ class MainActivity : AppCompatActivity() {
         binding.downloadBanner.setOnClickListener {
             startActivity(Intent(this, DownloadsActivity::class.java))
         }
+        handleShowInLibrary(intent)
         requestNotificationPermissionIfNeeded()
         maybeOnboard()
         maybeCheckForUpdate()
         maybeRemindAutoBackup()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShowInLibrary(intent)
+    }
+
+    /** «إظهاره في المكتبة»: clear every filter and jump to the top, where the
+     *  just-isolated «صوت فقط» clip surfaces. */
+    private fun handleShowInLibrary(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_SHOW_IN_LIBRARY, false) != true) return
+        intent.removeExtra(EXTRA_SHOW_IN_LIBRARY)
+        viewModel.clearAllFilters()
+        binding.recyclerView.post { binding.recyclerView.scrollToPosition(0) }
+    }
+
+    companion object {
+        const val EXTRA_SHOW_IN_LIBRARY = "show_in_library"
     }
 
     /**
